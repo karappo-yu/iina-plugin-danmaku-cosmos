@@ -277,7 +277,7 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
       assert.ok(last, 'a time update was dispatched');
       emit(overlayHandlers, 'time-update-ack', {timeId: last.data.timeId, sourceId: last.data.sourceId});
     },
-    setPaused(value) { iina.core.status.paused = value; },
+    setPaused(value) { iina.core.status.paused = value; mpvValues.pause = value; },
     setFullscreen(value) { iina.core.window.fullscreen = value; },
     setMpv(name, value) { mpvValues[name] = value; },
     setExec(handler) { execHandler = handler; },
@@ -2498,16 +2498,20 @@ test('dragging while paused follows each seek target live and lands on the real 
   assert.deepEqual(timeUpdates().at(-1), {time: 30.033, seek: true});
 });
 
-test('seeks during playback keep forwarding time-pos', () => {
+test('a delayed restart skips the target of a newer native seek', () => {
   const h = createHarness(true); h.readyOverlay(); h.setVideo('file:///videos/A.mp4');
-  h.setPaused(false);
   h.overlayMessages.length = 0;
   h.emitEvent('mpv.seek');
-  h.emitEvent('mpv.time-pos.changed', 30);
-  assert.deepEqual(h.overlayMessages.filter(m => m.name === 'time-update').map(m => ({time: m.data.time, seek: m.data.seek})), [{time: 30, seek: true}]);
-  // Ignore the property callback argument: IINA delivers flags as 0.
-  h.emitEvent('mpv.seeking.changed', 0);
-  assert.equal(h.overlayMessages.filter(m => m.name === 'time-update').length, 1);
+  h.setMpv('seeking', true);
+  h.setMpv('time-pos', 15.25);
+  h.emitEvent('mpv.playback-restart');
+  h.emitEvent('mpv.seek');
+  h.emitEvent('mpv.time-pos.changed', 15.25);
+  assert.equal(h.overlayMessages.length, 0);
+  h.setMpv('seeking', false);
+  h.setMpv('time-pos', 10);
+  h.emitEvent('mpv.playback-restart');
+  assert.deepEqual(h.overlayMessages.map(m => [m.name, m.data.time, m.data.seek]), [['time-update', 10, true]]);
 });
 
 test('a busy overlay receives one time evaluation and then only the latest pending progress', () => {

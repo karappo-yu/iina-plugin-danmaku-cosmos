@@ -119,6 +119,52 @@ test('progress subscribes only for a dispatched source or a visible watching sid
 });
 
 for (const paused of [true, false]) {
+  test(`arrow seeks draw only landed positions across separate frames (paused=${paused})`, () => {
+    const h = connectedHarness(paused);
+    const renderer = h.overlay.instances[0];
+    for (const [target, landing] of [[17.25, 20], [15.25, 10]]) {
+      const before = renderer.draws.at(-1);
+      const clears = renderer.clears || 0;
+      h.main.emitEvent('mpv.seek');
+      h.main.setMpv('time-pos', target);
+      h.main.emitEvent('mpv.time-pos.changed', target);
+      h.drainMessages();
+      h.overlay.flushFrames(); // Give the requested time a chance to appear on screen.
+      assert.equal(renderer.draws.at(-1), before);
+      assert.equal(renderer.clears || 0, clears);
+
+      h.main.setMpv('time-pos', landing);
+      h.main.emitEvent('mpv.playback-restart');
+      h.drainMessages();
+      h.overlay.flushFrames();
+      assert.equal(renderer.draws.at(-1), landing * 100);
+      assert.equal(renderer.clears, clears + 1);
+    }
+  });
+
+  test(`slider movement draws multiple targets before release (initially paused=${paused})`, () => {
+    const h = connectedHarness(paused);
+    const renderer = h.overlay.instances[0];
+    // IINA's slider pauses mpv on mouse-down. Its status notification can arrive later.
+    h.main.setMpv('pause', true);
+    h.main.setMpv('seeking', true);
+    for (const target of [20, 25, 12, 30]) {
+      h.main.emitEvent('mpv.seek');
+      h.main.emitEvent('mpv.time-pos.changed', target);
+      h.drainMessages();
+      h.overlay.flushFrames();
+      if (target !== 20) assert.equal(renderer.draws.at(-1), target * 100);
+      // A previous restart delivered during the drag cannot end its live preview.
+      h.main.emitEvent('mpv.playback-restart');
+    }
+    h.main.setMpv('seeking', false);
+    h.main.setMpv('time-pos', 30.033);
+    h.main.emitEvent('mpv.playback-restart');
+    h.drainMessages();
+    h.overlay.flushFrames();
+    assert.equal(renderer.draws.at(-1), 3003);
+  });
+
   test(`a two-sided seek burst delivers the latest landing on one frame (paused=${paused})`, () => {
     const h = connectedHarness(paused);
     const renderer = h.overlay.instances[0];
@@ -128,6 +174,8 @@ for (const paused of [true, false]) {
       h.main.emitEvent('mpv.seek');
       h.main.emitEvent('mpv.time-pos.changed', index % 2 ? 60 : 20);
     }
+    assert.equal(h.toOverlay.length, paused ? 1 : 0,
+      'paused scrubbing dispatches a preview while playing key repeats wait for landing');
     h.main.setMpv('time-pos', 30.033);
     h.main.emitEvent('mpv.playback-restart');
     h.main.emitEvent('mpv.time-pos.changed', 30.033);
@@ -136,9 +184,9 @@ for (const paused of [true, false]) {
       'only the first time evaluation is in flight before replies are delivered');
     h.drainMessages();
     const updates = h.main.overlayMessages.filter(message => message.name === 'time-update');
-    assert.equal(updates.length, 2, 'the reply releases only the latest pending landing');
-    assert.equal(updates[1].data.time, 30.033);
-    assert.equal(updates[1].data.seek, true);
+    assert.equal(updates.length, paused ? 2 : 1);
+    assert.equal(updates.at(-1).data.time, 30.033);
+    assert.equal(updates.at(-1).data.seek, true);
     assert.equal(renderer.draws.length, beforeDraws, 'IPC delivery itself does not draw');
     assert.equal(renderer.clears || 0, beforeClears, 'IPC delivery itself does not clear');
 
@@ -152,12 +200,13 @@ for (const paused of [true, false]) {
 test('a delayed A time message and reply cannot affect B or release its pending anchor', () => {
   const h = connectedHarness(true);
   h.main.emitEvent('mpv.seek');
-  h.main.emitEvent('mpv.seek');
-  h.main.emitEvent('mpv.time-pos.changed', 80);
+  h.main.setMpv('time-pos', 80);
+  h.main.emitEvent('mpv.playback-restart');
   const oldMessage = h.toOverlay.shift();
   assert.equal(oldMessage.name, 'time-update');
 
   // Deliver B's clear/load before the deliberately delayed old message.
+  h.main.setMpv('time-pos', 0);
   h.main.setVideo('file:///videos/B.mp4');
   h.drainMessages();
   h.overlay.flushFrames();
@@ -176,6 +225,32 @@ test('a delayed A time message and reply cannot affect B or release its pending 
   h.overlay.flushFrames();
   assert.equal(h.overlay.context.getVideoTimeSec(), 3);
   assert.equal(renderer.draws.at(-1), 300);
+});
+
+test('a cache pause and recovery during a seek keep the last rendered time until landing', () => {
+  const h = connectedHarness(false);
+  const renderer = h.overlay.instances[0];
+  // Native state can advance before IINA delivers the seek event to the plugin.
+  h.main.setMpv('seeking', true);
+  h.main.setMpv('time-pos', 17.25);
+  h.main.setMpv('paused-for-cache', true);
+  h.main.emitEvent('mpv.pause.changed');
+  h.drainMessages();
+  h.overlay.flushFrames();
+  h.overlay.advance(500);
+  assert.equal(h.overlay.context.getVideoTimeSec(), 0);
+
+  h.main.emitEvent('mpv.seek');
+  emitCacheState(h, 100, 17.25);
+  h.drainMessages();
+  h.overlay.flushFrames();
+  assert.equal(renderer.draws.at(-1), 0);
+  h.main.setMpv('time-pos', 20);
+  h.main.setMpv('seeking', false);
+  h.main.emitEvent('mpv.playback-restart');
+  h.drainMessages();
+  h.overlay.flushFrames();
+  assert.equal(renderer.draws.at(-1), 2000);
 });
 
 test('cache stalls freeze and recover at native video time without a user pause event', () => {

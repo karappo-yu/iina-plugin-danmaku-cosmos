@@ -145,8 +145,7 @@ let currentDdpCache;
 let ddpRequestGeneration = 0;
 let ddpSearchGeneration = 0;
 let videoSeekInProgress = false;
-// A new seek before the previous one restarted playback: a slider drag or a held key.
-let videoSeekRepeated = false;
+let previewPausedSeek = false;
 let ddpBangumiGeneration = 0;
 var timePosListenerID = null;
 var windowScaleListenerID = null;
@@ -1183,7 +1182,7 @@ function beginVideoReset(resetOffset, skipOverlayClear) {
   cancelOverlayReveal();
   overlay.setOpacity(0);
   videoSeekInProgress = false;
-  videoSeekRepeated = false;
+  previewPausedSeek = false;
   danmakuCache = Object.create(null);
   currentDdpCache = undefined;
   projectionCache = null;
@@ -1458,18 +1457,23 @@ function syncTimeObserver() {
   const needed = overlayNeedsTime() || browserNeedsTime();
   if (needed && timePosListenerID === null) {
     timePosListenerID = event.on("mpv.time-pos.changed", function (t) {
-      // While paused, defer a lone seek until playback-restart provides the
-      // landing frame time, avoiding a second visible correction. Repeated
-      // seeks follow drag targets live and still anchor at the final restart.
-      if (!(videoSeekInProgress && !videoSeekRepeated && core.status.paused)) {
-        queueOverlayTimeUpdate(t, videoSeekInProgress);
-      }
+      if (!videoSeekInProgress || previewPausedSeek) queueOverlayTimeUpdate(t, videoSeekInProgress);
       if (browserNeedsTime()) pushBrowserTime(t);
     });
   } else if (!needed && timePosListenerID !== null) {
     event.off("mpv.time-pos.changed", timePosListenerID);
     timePosListenerID = null;
   }
+}
+
+function postOverlayPauseState(pausedForCache) {
+  const data = {paused: !!core.status.paused || pausedForCache, sourceId: overlayLoadId};
+  if (pausedForCache !== overlayPausedForCache) {
+    overlayPausedForCache = pausedForCache;
+    const time = mpv.getNumber('time-pos');
+    if (!videoSeekInProgress && !mpv.getFlag('seeking')) data.time = time;
+  }
+  overlayPostMessage('pause-state', data);
 }
 
 function syncPlaybackObservers() {
@@ -1494,10 +1498,7 @@ function syncPlaybackObservers() {
       if (awaitingFileLoaded || videoHasEnded || !currentVideoUrl ||
           !Number.isFinite(percent) || percent < 0 || percent > 100) return;
       const next = percent < 100;
-      if (next === overlayPausedForCache) return;
-      overlayPausedForCache = next;
-      overlayPostMessage("pause-state", {paused: !!core.status.paused || next,
-        time: mpv.getNumber('time-pos'), sourceId: overlayLoadId});
+      if (next !== overlayPausedForCache) postOverlayPauseState(next);
     });
   }
 }
@@ -1900,29 +1901,27 @@ event.on('mpv.idle-active.changed', function (idle) {
   if (idle && awaitingFileLoaded && core.status.idle) awaitingFileLoaded = false;
 });
 
-// IINA observes properties as doubles, so the seeking flag cannot report true.
-// Native seek/playback-restart events bracket target and landing times reliably.
+// IINA observes plugin properties as doubles. Use native events to track the seek
+// interval and read the flag directly when validating a fresh time-pos sample.
 event.on("mpv.seek", function () {
-  if (videoSeekInProgress) videoSeekRepeated = true;
+  // IINA pauses mpv while tracking its slider. Once seeks overlap, draw the
+  // moving target even if the previous seek has yet to decode a frame.
+  previewPausedSeek = videoSeekInProgress && mpv.getFlag('pause');
   videoSeekInProgress = true;
 });
 
 event.on("mpv.playback-restart", function () {
   if (!videoSeekInProgress) return;
+  const time = mpv.getNumber('time-pos');
+  // A newer seek may already be active when IINA delivers this restart.
+  if (mpv.getFlag('seeking')) return;
   videoSeekInProgress = false;
-  videoSeekRepeated = false;
-  queueOverlayTimeUpdate(mpv.getNumber('time-pos'), true);
+  previewPausedSeek = false;
+  queueOverlayTimeUpdate(time, true);
 });
 
 event.on("mpv.pause.changed", function () {
-  if (!overlayNeedsTime()) return;
-  const pausedForCache = mpv.getFlag('paused-for-cache');
-  const data = {paused: !!core.status.paused || pausedForCache, sourceId: overlayLoadId};
-  if (pausedForCache !== overlayPausedForCache) {
-    overlayPausedForCache = pausedForCache;
-    data.time = mpv.getNumber('time-pos');
-  }
-  overlayPostMessage("pause-state", data);
+  if (overlayNeedsTime()) postOverlayPauseState(mpv.getFlag('paused-for-cache'));
 });
 
 // mpv's display aspect includes pixel-aspect and aspect overrides; output
