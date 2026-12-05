@@ -18,3 +18,12 @@ jobs:
 
       - name: Syntax Check & Test
         run: npm run check
+
+      - name: Test Release Package
+        run: |
+          npm run package
+          plugin_dir="$(mktemp -d "${RUNNER_TEMP}/danmaku-package.XXXXXX")"
+          unzip -q dist/danmaku-cosmos.iinaplgz -d "$plugin_dir"
+          cp -R test "$plugin_dir/test"
+          cd "$plugin_dir"
+          node --test test/*.test.js

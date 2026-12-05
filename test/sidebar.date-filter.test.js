@@ -692,6 +692,22 @@ test('the sidebar follows the plugin language reported by main', () => {
   assert.equal(h.context.t('unlimited'), 'Unlimited');
 });
 
+test('sidebar localization covers every declared label in all three languages', () => {
+  const {context} = createSidebar();
+  const keys = Object.keys(context.i18n.en).sort();
+  const placeholders = value => Array.from(value.matchAll(/\{\w+\}/g), match => match[0]).sort();
+  const labels = Array.from(html.matchAll(/\bdata-i18n(?:-placeholder)?="([^"]+)"/g), match => match[1]);
+  for (const lang of ['en', 'ja', 'zh']) {
+    const dictionary = context.i18n[lang];
+    assert.deepEqual(Object.keys(dictionary).sort(), keys, lang);
+    for (const key of keys) {
+      assert.ok(dictionary[key].trim(), `${lang}.${key}`);
+      assert.deepEqual(placeholders(dictionary[key]), placeholders(context.i18n.en[key]), `${lang}.${key}`);
+    }
+    for (const label of labels) assert.ok(Object.hasOwn(dictionary, label), `${lang}.${label}`);
+  }
+});
+
 test('density applies when a drag pauses and on release, without resending the same value', () => {
   const h = createSidebar();
   const slider = h.elements.get('density-slider');

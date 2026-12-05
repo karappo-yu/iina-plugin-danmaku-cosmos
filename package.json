@@ -4,6 +4,8 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "check:syntax": "node --check main.js && node --check danmaku-document.js && node --check ipc-transport.js && node --check plugin-i18n.js && node --check episode-matcher.js && node --check ddp-client.js && node --check overlay/main.js && node --check sidebar/index.js",
-    "check": "npm run check:syntax && npm test"
+    "check": "npm run check:syntax && npm test",
+    "check:native": "sh test/native/run-animation-retention.sh",
+    "package": "sh scripts/package-plugin.sh"
   }
 }

@@ -27,24 +27,7 @@ jobs:
           fi
 
       - name: Package Plugin
-        run: |
-          mkdir -p dist
-          zip -r dist/danmaku-cosmos.iinaplgz \
-            LICENSE \
-            Info.json \
-            main.js \
-            danmaku-document.js \
-            ipc-transport.js \
-            plugin-i18n.js \
-            episode-matcher.js \
-            ddp-client.js \
-            lib \
-            overlay \
-            sidebar \
-            -x "*.DS_Store" \
-            -x "*__MACOSX*"
-          echo "Package created:"
-          ls -lh dist/
+        run: npm run package
 
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/v')
