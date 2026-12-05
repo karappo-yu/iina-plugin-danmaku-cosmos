@@ -547,6 +547,45 @@ test('browserRenderTextWithLinks validates minute/second bounds (< 60) and ignor
   assert.equal(h.messages.findLast(m => m.name === 'danmaku-seek').data.vpos, (3600 + 5 * 60 + 59) * 100);
 });
 
+test('browser timestamps format inset positions before video start', () => {
+  const {context} = createSidebar();
+  assert.equal(context.browserFmtTime(-6500), '-01:05');
+  assert.equal(context.browserFmtTime(-366100), '-1:01:01');
+  assert.equal(context.browserFmtTime(-1), '00:00');
+});
+
+test('the browser list commits only complete revisions and ignores delayed chunks', () => {
+  const h = createSidebar();
+  const list = h.context.browserList;
+  list.spacerEl = h.document.createElement('DIV');
+  list.emptyEl = h.document.createElement('DIV');
+  list.el.clientHeight = 200;
+  list.el.scrollTop = 0;
+  const labels = () => Array.from(list.items, item => item.text);
+  const chunk = (listId, chunkIndex, done, text) => h.emit('danmaku-browser-data', {
+    listId, chunkIndex, done, items: [{t: chunkIndex * 100, text}],
+  });
+  chunk(1, 0, true, 'visible');
+  chunk(2, 0, false, 'older first');
+  chunk(3, 0, false, 'newer first');
+  chunk(2, 1, true, 'older last');
+  chunk(3, 2, true, 'missing middle');
+  assert.deepEqual(labels(), ['visible']);
+  chunk(3, 1, false, 'newer second');
+  chunk(3, 2, true, 'newer last');
+  chunk(2, 0, true, 'delayed stream');
+  assert.deepEqual(labels(), ['newer first', 'newer second', 'newer last']);
+
+  h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
+  h.elements.get('danmaku-browser-vis-toggle').checked = true;
+  const requests = () => h.messages.filter(m => m.name === 'danmaku-browser-request').length;
+  const previous = requests();
+  chunk(4, 0, false, 'incomplete');
+  h.flush();
+  assert.equal(requests(), previous + 1);
+  assert.deepEqual(labels(), ['newer first', 'newer second', 'newer last']);
+});
+
 test('style preset buttons unhighlight when stylePreset becomes custom', () => {
   const h = createSidebar();
   const items = h.elements.get('style-preset-segmented').querySelectorAll('.seg-item');

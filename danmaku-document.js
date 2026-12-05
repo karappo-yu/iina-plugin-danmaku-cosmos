@@ -1,7 +1,10 @@
 // Source text exists only at this I/O boundary. The IR retains native rendering
 // metadata (especially date/premium) as well as normalized filtering fields.
+const entities = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"};
+const dateIndexes = new WeakMap();
+const simplifiedByConverter = new WeakMap();
+
 function decodeXmlText(text) {
-  const entities = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'"};
   return text.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, function (entity, key) {
     key = key.toLowerCase();
     if (key[0] !== '#') return entities[key];
@@ -11,8 +14,10 @@ function decodeXmlText(text) {
 }
 
 function decodeXmlContent(text) {
-  return text.replace(/\r\n?/g, '\n').split(/(<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->)/g).map(function (part) {
-    if (part.startsWith('<!--')) return '';
+  text = text.replace(/\r\n?/g, '\n');
+  if (!text.includes('<')) return decodeXmlText(text);
+  return text.split(/(<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>)/g).map(function (part) {
+    if (part.startsWith('<!--') || part.startsWith('<?')) return '';
     return part.startsWith('<![CDATA[') ? part.slice(9, -3) : decodeXmlText(part);
   }).join('');
 }
@@ -82,6 +87,51 @@ function detectXmlSource(text) {
   throw new Error('Unsupported danmaku source');
 }
 
+function xmlTagEnd(source, start) {
+  let quote = '';
+  for (let i = start; i < source.length; i++) {
+    const char = source[i];
+    if (char === '<') break;
+    if (quote) { if (char === quote) quote = ''; }
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === '>') return i;
+  }
+  return -1;
+}
+
+function* readXmlComments(source, tag) {
+  const tokens = new RegExp('<!--|<!\\[CDATA\\[|<\\?|<(/?)' + tag + '(?=[\\s/>])', 'g');
+  const closingTail = /\s*>/y;
+  const attributes = /(?:^|\s)([\w:-]+)\s*=\s*(["'])([\s\S]*?)\2/g;
+  const sectionEnds = {'<!--': '-->', '<![CDATA[': ']]>', '<?': '?>'};
+  let start = -1, attrs, token;
+  while ((token = tokens.exec(source)) !== null) {
+    if (token[1] === undefined) {
+      const close = sectionEnds[token[0]];
+      const end = source.indexOf(close, tokens.lastIndex);
+      if (end < 0) return;
+      tokens.lastIndex = end + close.length;
+    } else if (token[1] === '/') {
+      closingTail.lastIndex = tokens.lastIndex;
+      if (!closingTail.test(source)) continue;
+      tokens.lastIndex = closingTail.lastIndex;
+      if (start >= 0 && attrs.deleted !== '1') yield [attrs, decodeXmlContent(source.slice(start, token.index))];
+      start = -1;
+    } else {
+      const end = xmlTagEnd(source, tokens.lastIndex);
+      if (end < 0) continue;
+      const rawAttrs = source.slice(tokens.lastIndex, end);
+      tokens.lastIndex = end + 1;
+      if (/\/\s*$/.test(rawAttrs)) continue;
+      // A new row also lets us recover from an earlier unclosed row.
+      attrs = Object.create(null);
+      let attr;
+      while ((attr = attributes.exec(rawAttrs)) !== null) attrs[attr[1]] = decodeXmlText(attr[3]);
+      start = end + 1;
+    }
+  }
+}
+
 function parseDanmakuSource(rawContent, path, sourceHint) {
   let source = rawContent;
   let sourceType = sourceHint;
@@ -108,7 +158,7 @@ function parseDanmakuSource(rawContent, path, sourceHint) {
       throw new Error('Unsupported danmaku source');
     }
   }
-  const comments = [], counts = new Map(), dateInfo = emptyDateInfo();
+  const comments = [], byDay = new Map(), always = [], dateInfo = emptyDateInfo();
   let durationSec = null, ordinal = 0;
   function add(value) {
     const id = ordinal++;
@@ -123,7 +173,7 @@ function parseDanmakuSource(rawContent, path, sourceHint) {
     // Keep days within 1970-01-01..9999-12-31 so sidebar formatFilterDay() never throws RangeError.
     const day = rawDay !== null && rawDay >= 0 && rawDay <= 2932896 ? rawDay : null;
     const comment = {
-      id: id, vpos: Math.round(value.vpos), text: value.text, simplifiedText: null,
+      id: id, vpos: Math.round(value.vpos), text: value.text,
       pos: getCommentPosition(commands), commands: Object.freeze(commands), userId: String(value.userId == null ? '' : value.userId),
       no: Number(value.no) || 0, day: day, nicoru: Number(value.nicoru) || 0,
       isOwner: !!value.isOwner, isEasy: !!value.isEasy,
@@ -131,14 +181,16 @@ function parseDanmakuSource(rawContent, path, sourceHint) {
       premium: value.premium !== false, isMyPost: !!value.isMyPost,
       densityOrder: value.densityOrder > 0 ? value.densityOrder : null,
     };
-    // Only the memoized conversion may change; all source fields are immutable.
-    Object.keys(comment).forEach(function (key) { if (key !== 'simplifiedText') Object.defineProperty(comment, key, {writable: false}); });
-    Object.seal(comment);
-    comments.push(comment);
+    comments.push(Object.freeze(comment));
     if (value.dated && !comment.isOwner && !comment.isEasy) {
       dateInfo.totalCount++;
       if (day === null) dateInfo.undatedCount++;
-      else counts.set(day, (counts.get(day) || 0) + 1);
+    }
+    if (day === null || comment.isOwner || comment.isEasy) always.push(comment);
+    else {
+      let bucket = byDay.get(day);
+      if (!bucket) byDay.set(day, bucket = []);
+      bucket.push(comment);
     }
   }
   if (sourceType === 'nico-json-v1') {
@@ -177,18 +229,8 @@ function parseDanmakuSource(rawContent, path, sourceHint) {
     });
   } else {
     const nico = sourceType === 'nico-xml';
-    const re = nico
-      ? /<!--[\s\S]*?-->|<chat\b((?:"[^"]*"|'[^']*'|[^'">])*)>((?:<!\[CDATA\[[\s\S]*?\]\]>|[\s\S])*?)<\/chat\s*>/g
-      : /<!--[\s\S]*?-->|<d\b((?:"[^"]*"|'[^']*'|[^'">])*)>((?:<!\[CDATA\[[\s\S]*?\]\]>|[\s\S])*?)<\/d\s*>/g;
-    let match;
-    while ((match = re.exec(source)) !== null) {
-      if (match[1] === undefined) continue;
-      if (/\/\s*$/.test(match[1])) { re.lastIndex = match.index + (nico ? 6 : 3) + match[1].length; continue; }
-      const attrs = Object.create(null), attrRe = /(?:^|\s)([\w:-]+)\s*=\s*(["'])([\s\S]*?)\2/g;
-      let attr;
-      while ((attr = attrRe.exec(match[1])) !== null) attrs[attr[1]] = decodeXmlText(attr[3]);
-      if (attrs.deleted === '1') continue;
-      const text = decodeXmlContent(match[2]);
+    if (typeof source !== 'string') throw new Error('Unsupported danmaku source');
+    for (const [attrs, text] of readXmlComments(source, nico ? 'chat' : 'd')) {
       if (nico) {
         add({vpos: attrs.vpos && attrs.vpos.trim() ? Number(attrs.vpos) : NaN, text: text, commands: attrs.mail, userId: attrs.user_id,
           no: Number(attrs.no), densityOrder: Number(attrs.no), dateSec: Number(attrs.date), dateUsec: Number(attrs.date_usec), dated: true,
@@ -211,13 +253,48 @@ function parseDanmakuSource(rawContent, path, sourceHint) {
       }
     }
   }
-  dateInfo.dayCounts = Array.from(counts, function (entry) { return Object.freeze(entry); }).sort(function (a, b) { return a[0] - b[0]; });
+  dateInfo.dayCounts = Array.from(byDay, function ([day, bucket]) { return Object.freeze([day, bucket.length]); }).sort(function (a, b) { return a[0] - b[0]; });
   if (dateInfo.dayCounts.length) {
     dateInfo.firstDay = dateInfo.dayCounts[0][0];
     dateInfo.lastDay = dateInfo.dayCounts[dateInfo.dayCounts.length - 1][0];
+    dateIndexes.set(comments, {byDay, always});
   }
   Object.freeze(dateInfo.dayCounts);
   return Object.freeze({path: path || '', sourceType: sourceType, durationSec: durationSec, dateInfo: Object.freeze(dateInfo), comments: Object.freeze(comments)});
+}
+
+function dateBoundary(days, day, after) {
+  let lo = 0, hi = days.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (days[mid][0] < day || (after && days[mid][0] === day)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function selectDateRange(doc, start, end) {
+  const comments = doc.comments;
+  if (start == null || end == null) return comments;
+  const days = doc.dateInfo.dayCounts;
+  if (days.length === 0 || (start <= days[0][0] && end >= days[days.length - 1][0])) return comments;
+  const {always, byDay} = dateIndexes.get(comments);
+  if (!(start <= end)) return always;
+  const first = dateBoundary(days, start, false), last = dateBoundary(days, end, true);
+  if (first >= last) return always;
+  if (first + 1 === last && always.length === 0) return byDay.get(days[first][0]);
+
+  let size = always.length;
+  for (let i = first; i < last; i++) size += days[i][1];
+  // Broad slices are cheaper to scan than to sort back into source order.
+  if (size > comments.length / 8) {
+    return comments.filter(c => c.day === null || c.isOwner || c.isEasy || (c.day >= start && c.day <= end));
+  }
+  const selected = always.slice();
+  for (let i = first; i < last; i++) {
+    for (const comment of byDay.get(days[i][0])) selected.push(comment);
+  }
+  return selected.sort((a, b) => a.id - b.id);
 }
 
 function selectDensity(comments, density) {
@@ -242,76 +319,70 @@ function selectDensity(comments, density) {
   return comments.filter(function (c) { return keep.has(c); });
 }
 
-// Merge greedily from the earliest host within an inclusive window, matching
-// text, position and blocked state. Owners never merge.
-function mergeProjectedComments(items, windowVpos) {
-  if (!(windowVpos > 0)) return items;
-  const hosts = new Map(), result = [];
-  items.slice().sort(function (a, b) { return a.comment.vpos - b.comment.vpos || a.comment.id - b.comment.id; }).forEach(function (item) {
-    const c = item.comment;
-    let bucket = hosts.get(item.text);
-    if (!bucket) { bucket = new Map(); hosts.set(item.text, bucket); }
-    const key = c.pos + ':' + item.blocked;
-    const host = !c.isOwner && bucket.get(key);
-    if (host && c.vpos - host.comment.vpos <= windowVpos) host.count++;
-    else {
-      const next = Object.assign({}, item, {count: 1});
-      result.push(next);
-      if (!c.isOwner) bucket.set(key, next);
-    }
-  });
-  return result;
-}
-
 function canSimplifySource(sourceType) {
   return sourceType === 'bilibili-xml' || sourceType === 'dandanplay';
 }
 
+const suffixColors = ['#ff8080', '#80d8ff', '#ffd580', '#b9f6a5', '#d5a6ff', '#ffb3da'];
+
 function projectDanmaku(doc, settings) {
   settings = settings || {};
   const simplify = settings.forceSimplified && canSimplifySource(doc.sourceType) && settings.simplify;
-  const sliced = doc.comments.filter(function (c) {
-    return c.isOwner || c.isEasy || c.day === null || settings.startDay == null || settings.endDay == null || (c.day >= settings.startDay && c.day <= settings.endDay);
-  });
+  let simplified;
+  if (typeof simplify === 'function') {
+    simplified = simplifiedByConverter.get(simplify);
+    if (!simplified) simplifiedByConverter.set(simplify, simplified = new WeakMap());
+  }
+  const sliced = selectDateRange(doc, settings.startDay, settings.endDay);
   const kept = selectDensity(sliced, settings.density);
-  const items = kept.map(function (c) {
+  const window = settings.dedupeWindow;
+  const hosts = window > 0 ? new Map() : null;
+  const ordered = hosts ? kept.slice().sort((a, b) => a.vpos - b.vpos || a.id - b.id) : kept;
+  const users = new Map(), formatted = [], items = [], merged = [];
+  for (const c of ordered) {
     let text = c.text;
-    if (simplify && !(c.isOwner && /^[/@＠]/.test(c.text))) {
-      if (c.simplifiedText === null) c.simplifiedText = simplify(c.text);
-      text = c.simplifiedText;
+    if (simplified && !(c.isOwner && /^[/@＠]/.test(text))) {
+      if (!simplified.has(c)) simplified.set(c, simplify(text));
+      text = simplified.get(c);
     }
-    return {comment: c, text: text, blocked: !c.isOwner && !!(settings.isBlocked && settings.isBlocked(text, c.pos)), count: 1};
-  });
-  const listMerged = mergeProjectedComments(items, settings.dedupeWindow);
-  // Keep fixed comments individual on screen so the engine can grow their
-  // counts and extend their lifetimes as duplicates arrive.
-  const screenMerged = settings.dedupeWindow > 0
-    ? mergeProjectedComments(items.filter(function (item) {
-      return item.comment.pos === 'naka';
-    }), settings.dedupeWindow).concat(items.filter(function (item) {
-      return item.comment.pos !== 'naka';
-    })).sort(function (a, b) { return a.comment.vpos - b.comment.vpos || a.comment.id - b.comment.id; })
-    : items.slice();
-  const users = new Map(), formatted = [], browserItems = [];
-  const suffixColors = ['#ff8080', '#80d8ff', '#ffd580', '#b9f6a5', '#d5a6ff', '#ffb3da'];
-  listMerged.forEach(function (item) {
-    const c = item.comment;
-    browserItems.push({id: c.id, t: c.vpos, text: item.text + (item.count > 1 ? 'x' + item.count : ''),
-      blocked: item.blocked, _owner: c.isOwner});
-  });
-  browserItems.sort(function (a, b) { return a.t - b.t || a.id - b.id; });
-  screenMerged.forEach(function (item) {
-    const c = item.comment, text = item.text + (item.count > 1 ? 'x' + item.count : '');
-    if (item.blocked) return;
+    const blocked = !c.isOwner && !!(settings.isBlocked && settings.isBlocked(text, c.pos));
+    const item = {id: c.id, t: c.vpos, text, blocked, _owner: c.isOwner};
+    let host;
+    if (hosts && !c.isOwner) {
+      let bucket = hosts.get(text);
+      if (!bucket) hosts.set(text, bucket = new Map());
+      const key = c.pos + ':' + blocked;
+      const previous = bucket.get(key);
+      if (previous && c.vpos - previous.item.t <= window) {
+        if (++previous.count === 2) merged.push(previous);
+        // Fixed comments stay individual on screen and grow as duplicates arrive.
+        if (c.pos === 'naka' || blocked) continue;
+      } else {
+        host = {item, count: 1, overlay: null};
+        bucket.set(key, host);
+        items.push(item);
+      }
+    } else items.push(item);
+    if (blocked) continue;
     if (!users.has(c.userId)) users.set(c.userId, users.size);
-    formatted.push({id: c.id, no: c.no, vpos: c.vpos, content: text, date: c.dateSec, date_usec: c.dateUsec,
+    const overlay = {id: c.id, no: c.no, vpos: c.vpos, content: text, date: c.dateSec, date_usec: c.dateUsec,
       owner: c.isOwner, premium: c.premium, mail: c.commands.slice(), user_id: users.get(c.userId), layer: -1, is_my_post: c.isMyPost,
-      comboSuffix: item.count > 1 ? 'x' + item.count : undefined,
-      comboSuffixColor: item.count > 1 ? suffixColors[c.id % suffixColors.length] : undefined});
-  });
-  return {formatted: formatted, items: browserItems, totalCount: doc.comments.length, sourceTotalCount: sliced.length,
-    filteredCount: kept.length};
+      comboSuffix: undefined, comboSuffixColor: undefined};
+    formatted.push(overlay);
+    if (host && c.pos === 'naka') host.overlay = overlay;
+  }
+  for (const {item, count, overlay} of merged) {
+    const suffix = 'x' + count;
+    item.text += suffix;
+    if (overlay) {
+      overlay.content = item.text;
+      overlay.comboSuffix = suffix;
+      overlay.comboSuffixColor = suffixColors[item.id % suffixColors.length];
+    }
+  }
+  if (!hosts) items.sort((a, b) => a.t - b.t || a.id - b.id);
+  return {formatted, items, totalCount: doc.comments.length, sourceTotalCount: sliced.length, filteredCount: kept.length};
 }
 
 module.exports = {parseDanmakuSource: parseDanmakuSource, projectDanmaku: projectDanmaku,
-  emptyDateInfo: emptyDateInfo, canSimplifySource: canSimplifySource};
+  emptyDateInfo, canSimplifySource, dateBoundary};

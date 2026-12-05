@@ -1641,6 +1641,8 @@ for (const response of [
   {statusCode: 403},
   {statusCode: 500, text: 'bad gateway'},
   {statusCode: 200, data: {success: false}},
+  {statusCode: 200, data: {isMatched: true, matches: [{episodeId: -1}]}},
+  {statusCode: 200, data: {isMatched: true, matches: {episodeId: 123}}},
 ]) {
   test(`network matching fallback handles ${JSON.stringify(response)}`, async () => {
     const h = createHarness(true, true);
@@ -1650,8 +1652,24 @@ for (const response of [
     h.resolveNextHttp(response);
     await flushMicrotasks();
     assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
+    assert.equal(h.httpRequests.length, 1);
   });
 }
+
+test('a DanDanPlay application error with comments keeps the existing cache', async () => {
+  const h = createHarness(true, true);
+  const url = 'file:///videos/C.mp4';
+  h.setFile(ddpCacheFile(url), JSON.stringify({episodeId: 7, cachedAt: Date.now() - 86400000, comments: [{t: 100, text: 'cached'}]}));
+  h.readyOverlay();
+  h.setVideo(url);
+  await flushMicrotasks();
+  h.resolveNextHttp({statusCode: 200, data: {isMatched: true, matches: [{episodeId: 8}]}});
+  await flushMicrotasks();
+  h.resolveNextHttp({statusCode: 200, data: {success: false, comments: [{p: '1,1,16777215,u', m: 'invalid'}]}});
+  await flushMicrotasks();
+  assert.match(loadedComments(h.overlayMessages).at(-1), /cached/);
+  assert.equal(h.fileWrites.length, 0);
+});
 
 test('a network failure after disabling cannot activate local or stale danmaku', async () => {
   const h = createHarness(true, true);
@@ -2596,6 +2614,35 @@ test('invalid, stale and repeated time acknowledgments cannot release a newer ev
   assert.equal(updates().length, 2, 'an old reply cannot drain pending work behind a new in-flight update');
   h.ackTimeUpdate();
   assert.equal(updates().at(-1).time, 12);
+});
+
+test('a lost time acknowledgment resends the latest anchor and preserves an unconfirmed seek', () => {
+  const h = createHarness(true); h.readyOverlay(); h.setVideo('file:///videos/A.mp4');
+  let now = Date.now();
+  h.context.Date = class extends Date { static now() { return now; } };
+  const updates = () => h.overlayMessages.filter(m => m.name === 'time-update').map(m => m.data);
+  h.emitEvent('mpv.seek');
+  h.setMpv('time-pos', 10);
+  h.emitEvent('mpv.playback-restart');
+  h.emitEvent('mpv.time-pos.changed', 11);
+  const first = updates()[0];
+  assert.equal(first.seek, true);
+  now += 1000;
+  h.runTimers(1000);
+  assert.deepEqual(updates().map(({time, seek}) => [time, seek]), [[10, true], [11, true]]);
+  h.emitOverlay('time-update-ack', {timeId: first.timeId, sourceId: first.sourceId});
+  now += 1000;
+  h.runTimers(1000);
+  assert.deepEqual(updates().map(({time, seek}) => [time, seek]), [[10, true], [11, true], [11, true]]);
+  now += 1000;
+  h.runTimers(1000);
+  assert.equal(updates().length, 3, 'stop retrying once the final anchor was replayed');
+  h.emitEvent('mpv.time-pos.changed', 12);
+  assert.equal(updates().at(-1).time, 12);
+  h.startVideo('file:///videos/B.mp4');
+  now += 1000;
+  h.runTimers(1000);
+  assert.equal(updates().length, 4, 'a video reset cancels the old watchdog');
 });
 
 test('video reset drops old pending time without waiting for its acknowledgment', () => {

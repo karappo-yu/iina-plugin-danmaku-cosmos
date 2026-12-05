@@ -1468,7 +1468,6 @@ var BROWSER_ROW_H = 26;
 var browserVpos = -1; // Centiseconds, including the danmaku offset.
 var browserFollowLive = true;
 var browserRenderedSourceKey = '';
-var browserSourceChanged = false;
 var totalEl = document.getElementById("danmaku-browser-total");
 
 var browserList = {
@@ -1480,12 +1479,12 @@ browserList.spacerEl = browserList.el.querySelector(".danmaku-browser-spacer");
 browserList.emptyEl = browserList.el.querySelector(".danmaku-browser-empty");
 
 function browserFmtTime(vpos) {
-  var sec = Math.floor((vpos || 0) / 100);
+  var sec = Math.floor(Math.abs(vpos || 0) / 100);
   var h = Math.floor(sec / 3600);
   var m = Math.floor((sec % 3600) / 60);
   var s = sec % 60;
   var p = function (n) { return n < 10 ? "0" + n : String(n); };
-  return h > 0 ? h + ":" + p(m) + ":" + p(s) : p(m) + ":" + p(s);
+  return (vpos < 0 && sec > 0 ? '-' : '') + (h > 0 ? h + ':' : '') + p(m) + ':' + p(s);
 }
 
 // Return the last row at or before the playback position, including gaps between comments.
@@ -1607,7 +1606,8 @@ function browserFollowToLive() {
   browserRenderList(list);
 }
 
-var browserNextChunk = 0;
+let browserListId = 0;
+let browserPendingList = null;
 let browserDataLoaded = false;
 var browserLastRefreshRequest = 0;
 
@@ -1621,36 +1621,39 @@ function requestBrowserDataRefresh() {
 }
 
 onPluginMessage("danmaku-browser-data", function (data) {
-  if (!data) return;
-  var items = data.items;
-  if (!Array.isArray(items)) return;
+  if (!data || !Array.isArray(data.items)) return;
   // Untagged payloads represent a complete, single-chunk list.
-  var chunkIndex = data.chunkIndex === undefined ? 0 : data.chunkIndex;
-  var isDone = data.done !== false;
-  if (chunkIndex === 0) {
-    browserList.items = [];
-    browserDataLoaded = false;
-    browserNextChunk = 1;
-    browserList.rowNodes.forEach(function (el) { el.remove(); });
-    browserList.rowNodes.clear();
-    // Source changes resume live following; setting changes preserve the browsing position.
-    var curSrc = (fileListState.selectedPaths && fileListState.selectedPaths.length > 0)
-      ? fileListState.selectedPaths[0] : '';
-    browserSourceChanged = (curSrc !== browserRenderedSourceKey);
-    browserRenderedSourceKey = curSrc;
-  } else if (chunkIndex === browserNextChunk) {
-    browserNextChunk = chunkIndex + 1;
-  } else {
-    requestBrowserDataRefresh(); // Retry missing or out-of-order chunks.
+  const {listId, chunkIndex = 0, done = true} = data;
+  if (listId === undefined && (chunkIndex !== 0 || !done)) return;
+  if (listId !== undefined && (!Number.isSafeInteger(listId) || listId < browserListId)) return;
+  if (chunkIndex === 0 && (listId === undefined || listId > browserListId)) {
+    if (browserPendingList) clearTimeout(browserPendingList.timer);
+    browserListId = listId ?? browserListId;
+    const pending = {listId, items: [], next: 0, source: fileListState.selectedPaths?.[0] || '', timer: null};
+    browserPendingList = pending;
+    if (!done) pending.timer = setTimeout(function () {
+      if (browserPendingList !== pending) return;
+      browserPendingList = null;
+      if (activeTabName === 'filter' && document.visibilityState !== 'hidden' && browserVisToggle?.checked) requestBrowserDataRefresh();
+    }, 2000);
+  }
+  const pending = browserPendingList;
+  if (!pending || listId !== pending.listId || chunkIndex !== pending.next) {
+    if (listId > browserListId) requestBrowserDataRefresh();
     return;
   }
-  for (var i = 0; i < items.length; i++) {
-    var item = items[i];
-    if (!item || typeof item.t !== 'number' || !isFinite(item.t) || !item.text) continue;
-    browserList.items.push({ t: item.t, text: item.text, blocked: !!item.blocked, owner: !!item._owner });
+  pending.next++;
+  for (const item of data.items) {
+    if (!item || !Number.isFinite(item.t) || typeof item.text !== 'string' || !item.text) continue;
+    pending.items.push({t: item.t, text: item.text, blocked: !!item.blocked, owner: !!item._owner});
   }
-  if (!isDone) return;
+  if (!done) return;
+  clearTimeout(pending.timer);
+  browserPendingList = null;
+  browserList.items = pending.items;
   browserDataLoaded = true;
+  browserList.rowNodes.forEach(function (el) { el.remove(); });
+  browserList.rowNodes.clear();
   var maxScroll = Math.max(0, browserList.items.length * BROWSER_ROW_H - browserList.el.clientHeight);
   if (browserList.el.scrollTop > maxScroll) {
     browserProgramScrollTop = maxScroll;
@@ -1659,9 +1662,9 @@ onPluginMessage("danmaku-browser-data", function (data) {
   browserRenderList(browserList);
   browserUpdateTotal();
   browserUpdateLiveUI();
-  // Restore following after scroll events caused by rebuilding the list.
-  if (browserSourceChanged) {
-    browserSourceChanged = false;
+  if (browserRenderedSourceKey !== pending.source) {
+    browserRenderedSourceKey = pending.source;
+    // Restore following after scroll events caused by rebuilding the list.
     setTimeout(function () {
       browserFollowLive = true;
       browserUpdateLiveUI();
@@ -1675,7 +1678,7 @@ onPluginMessage("danmaku-visible-time", function (data) {
   var vpos = Math.round((data.time + (data.offset || 0)) * 100);
   browserVpos = vpos;
   if (!browserVisToggle || !browserVisToggle.checked) return;
-  if (!browserDataLoaded && browserNextChunk === 0) requestBrowserDataRefresh();
+  if (!browserDataLoaded && !browserPendingList) requestBrowserDataRefresh();
   browserUpdateLiveUI();
   if (browserFollowLive) browserFollowToLive();
 });

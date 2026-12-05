@@ -77,6 +77,8 @@ let overlayLoadId = 0;
 let overlayTimeUpdateId = 0;
 let overlayTimeInFlight = null;
 let overlayTimePending = null;
+let overlayTimeAckTimer = null;
+const OVERLAY_TIME_ACK_TIMEOUT_MS = 1000;
 var preferencesSyncTimer = null;
 
 var DDP_APP_ID = preferences.get("dandanplayAppId") || 't43832ky57';
@@ -225,13 +227,21 @@ const STYLE_PRESETS = {
 const stylePresetFields = ['canvasFontScale', 'danmakuFontFamily', 'danmakuFontWeight', 'strokeWidth', 'scrollSpeed',
   'strokeOpacity', 'strokeColor', 'strokeInversionColor', 'cssTextShadowBlur'];
 
+const isOpacity = value => isFiniteNumber(value) && value >= 0 && value <= 1;
+const isNonNegative = value => isFiniteNumber(value) && value >= 0;
+const isPositive = value => isFiniteNumber(value) && value > 0;
 const overlayStateBindings = {
-  canvasOpacity: ['set-opacity', 'opacity'], canvasFontScale: ['set-fontscale', 'scale'],
-  currentCanvasMode: ['set-canvas-mode', 'mode'], strokeOpacity: ['set-stroke-opacity', 'opacity'],
-  strokeWidth: ['set-stroke-width', 'width'], strokeColor: ['set-stroke-color', 'color'],
-  cssTextShadowBlur: ['set-css-text-shadow-blur', 'blur'],
-  strokeInversionColor: ['set-stroke-inversion-color', 'color'], commentLimit: ['set-comment-limit', 'limit'],
-  scrollSpeed: ['set-scroll-speed', 'speed'], danmakuTimeOffsetSec: ['set-danmaku-offset', 'offset'],
+  canvasOpacity: ['set-opacity', 'opacity', isOpacity],
+  canvasFontScale: ['set-fontscale', 'scale', isPositive],
+  currentCanvasMode: ['set-canvas-mode', 'mode', value => value === 'css' || value === 'default'],
+  strokeOpacity: ['set-stroke-opacity', 'opacity', isOpacity],
+  strokeWidth: ['set-stroke-width', 'width', isNonNegative],
+  strokeColor: ['set-stroke-color', 'color', isHexColor],
+  cssTextShadowBlur: ['set-css-text-shadow-blur', 'blur', isValidCssTextShadowBlur],
+  strokeInversionColor: ['set-stroke-inversion-color', 'color', isHexColor],
+  commentLimit: ['set-comment-limit', 'limit', isNonNegative],
+  scrollSpeed: ['set-scroll-speed', 'speed', isPositive],
+  danmakuTimeOffsetSec: ['set-danmaku-offset', 'offset'],
 };
 
 function commitState(patch, notify) {
@@ -325,7 +335,8 @@ function isHexColor(value) {
 }
 
 function isDdpId(value) {
-  return (typeof value === 'string' && value.trim() !== '') || isFiniteNumber(value);
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value);
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 function sidebarOnMessage(name, callback) {
@@ -506,10 +517,8 @@ function applyDanmakuFilter(startDay, endDay) {
   if (startDay !== null || endDay !== null) {
     if (!Number.isInteger(startDay) || !Number.isInteger(endDay) || startDay > endDay || pluginState.nicoJsonDateInfo.firstDay === null) return false;
     let days = pluginState.nicoJsonDateInfo.dayCounts;
-    let startIndex = 0;
-    while (startIndex < days.length - 1 && days[startIndex][0] < startDay) startIndex += 1;
-    let endIndex = startIndex;
-    while (endIndex < days.length - 1 && days[endIndex + 1][0] <= endDay) endIndex += 1;
+    let startIndex = Math.min(days.length - 1, danmakuDocument.dateBoundary(days, startDay, false));
+    let endIndex = Math.max(startIndex, danmakuDocument.dateBoundary(days, endDay, true) - 1);
     startDay = days[startIndex][0];
     endDay = days[endIndex][0];
     let fullRange = startDay === pluginState.nicoJsonDateInfo.firstDay && endDay === pluginState.nicoJsonDateInfo.lastDay;
@@ -517,26 +526,14 @@ function applyDanmakuFilter(startDay, endDay) {
   }
   if (startDay === pluginState.danmakuFilterStartDay && endDay === pluginState.danmakuFilterEndDay) return false;
   commitState({danmakuFilterStartDay: startDay, danmakuFilterEndDay: endDay});
-  refreshDanmakuFilters();
+  refreshDanmakuProjection(true);
   return true;
 }
 
-function refreshDanmakuFilters() {
-  var ft = pluginState.currentDanmakuStatus.fileType;
-  if (!ft) return;
-
-  var selectedPath = pluginState.danmakuFileList.selectedPaths.length > 0 ? pluginState.danmakuFileList.selectedPaths[0] : null;
-  if (!selectedPath) return;
-  if (!danmakuCache[selectedPath]) return;
-
-  resendDanmakuToOverlay();
-  sendDanmakuFilterInfo();
-}
-
-function applyDanmakuFilterDensity(density) {
-  commitState({danmakuFilterDensity: density});
-
-  refreshDanmakuFilters();
+function refreshDanmakuProjection(updateCounts = false) {
+  sendCurrentDanmaku(false);
+  if (updateCounts && pluginState.currentDanmakuStatus.fileType && danmakuCache[pluginState.danmakuFileList.selectedPaths[0]]) sendDanmakuFilterInfo();
+  notifyBrowserDataChanged();
 }
 
 function ensureSimplifier() {
@@ -810,12 +807,14 @@ function buildDanmakuBrowserList() {
   return projection ? projection.items : [];
 }
 
+let browserListId = 0;
 function sendDanmakuBrowserData(items) {
   const CHUNK = 2000;
+  const listId = ++browserListId;
   const total = items.length;
   for (let index = 0; index < Math.max(1, Math.ceil(total / CHUNK)); index++) {
     sidebarPostMessage("danmaku-browser-data", {
-      items: items.slice(index * CHUNK, (index + 1) * CHUNK), total: total,
+      items: items.slice(index * CHUNK, (index + 1) * CHUNK), listId: listId, total: total,
       chunkIndex: index, done: (index + 1) * CHUNK >= total
     });
   }
@@ -871,10 +870,6 @@ function sendCurrentDanmaku(force) {
   return true;
 }
 
-function resendDanmakuToOverlay() {
-  return sendCurrentDanmaku(false);
-}
-
 function findDanmakuByEpisode(videoUrl) {
   return episodeMatcher.findDanmakuByEpisode(videoUrl, file);
 }
@@ -926,6 +921,13 @@ function isManualDdpLoad(origin) {
   return origin === DDP_LOAD_ORIGIN.MANUAL;
 }
 
+function finishDdpFailure(error, message, noMatch = false) {
+  commitDdpState({status: noMatch ? 'no-match' : 'error', error: error});
+  ddpSyncState();
+  if (message) core.osd(message);
+  ddpFallbackToLocal(!noMatch);
+}
+
 function ddpAutoMatchAndLoad(url, origin, loadGeneration) {
   if (awaitingFileLoaded) return;
   let requestGeneration = ++ddpRequestGeneration;
@@ -958,37 +960,15 @@ function ddpAutoMatchAndLoad(url, origin, loadGeneration) {
     if (!isCurrent()) return;
     if (!isManual && !pluginState.danmakuEnabled) { ddpResetState(); return; }
     var data = ddpParseBody(res);
-    var isHttpError = res && typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300);
-    if (res && res.statusCode === 403) {
-      commitDdpState({status: 'error', error: t('ddp_auth_error')});
-      ddpSyncState();
-      ddpFallbackToLocal(true);
-      return;
+    if (res && res.statusCode === 403) return finishDdpFailure(t('ddp_auth_error'));
+    if (ddpResponseFailed(res, data) || (data.matches != null && !Array.isArray(data.matches))) {
+      return finishDdpFailure(ddpHttpError(res, data));
     }
-    if (!data || isHttpError) {
-      var matchErr = ddpHttpError(res, data);
-      commitDdpState({status: 'error', error: matchErr});
-      ddpSyncState();
-      ddpFallbackToLocal(true);
-      return;
-    }
-    if (data.success === false) {
-      commitDdpState({status: 'error', error: ddpHttpError(res, data)});
-      ddpSyncState();
-      ddpFallbackToLocal(true);
-      return;
-    }
-    if (!data.matches || data.matches.length === 0) {
-      commitDdpState({status: 'no-match', error: t('ddp_no_match')});
-      ddpSyncState();
-      core.osd(t('ddp_no_match'));
-      ddpFallbackToLocal();
-      return;
-    }
+    const matches = (data.matches || []).filter(match => match && isDdpId(match.episodeId));
+    if (!matches.length) return finishDdpFailure(t('ddp_no_match'), t('ddp_no_match'), true);
+    commitDdpState({matches: projectMatches(matches)});
 
-    commitDdpState({matches: projectMatches(data.matches)});
-
-    if (data.isMatched) {
+    if (data.isMatched && matches[0] === data.matches[0]) {
       var match = data.matches[0];
       var forceLoad = isManual || (loadEnabled && pluginState.dandanplayAutoNetwork);
       commitDdpState({matchType: 'hash'});
@@ -1000,10 +980,7 @@ function ddpAutoMatchAndLoad(url, origin, loadGeneration) {
     }
   }).catch(function(err) {
     if (!isCurrent()) return;
-    commitDdpState({status: 'error', error: ddpErrStr(err)});
-    ddpSyncState();
-    core.osd(t('ddp_network_error'));
-    ddpFallbackToLocal(true);
+    finishDdpFailure(ddpErrStr(err), t('ddp_network_error'));
   });
 }
 
@@ -1042,44 +1019,19 @@ function ddpLoadComments(episodeId, animeTitle, episodeTitle, forceLoad, origin,
   commitDdpState({status: 'loading', episodeId: episodeId});
   ddpSyncState();
 
+  const isCurrent = () => videoUrl === currentVideoUrl && loadGeneration === danmakuLoadGeneration && requestGeneration === ddpRequestGeneration;
   ddpGetComments(episodeId).then(function(res) {
-    if (videoUrl !== currentVideoUrl || loadGeneration !== danmakuLoadGeneration || requestGeneration !== ddpRequestGeneration) return;
+    if (!isCurrent()) return;
     if (!pluginState.danmakuEnabled && !isManual) { ddpResetState(); return; }
     if (!isManual && !pluginState.dandanplayAutoNetwork) forceLoad = false;
-    if (res && res.statusCode === 403) {
-      commitDdpState({status: 'error', error: t('ddp_auth_error')});
-      ddpSyncState();
-      ddpFallbackToLocal(true);
-      return;
+    if (res && res.statusCode === 403) return finishDdpFailure(t('ddp_auth_error'));
+    const data = ddpParseBody(res);
+    if (ddpResponseFailed(res, data)) {
+      const error = ddpHttpError(res, data);
+      return finishDdpFailure(error, error);
     }
-    var data = ddpParseBody(res);
-    var isHttpError = res && typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300);
-    if (!data || isHttpError) {
-      var commentErr = ddpHttpError(res, data);
-      commitDdpState({status: 'error', error: commentErr});
-      ddpSyncState();
-      core.osd(commentErr);
-      ddpFallbackToLocal(true);
-      return;
-    }
-    if (!data.comments || data.comments.length === 0) {
-      commitDdpState({status: 'error', error: t('ddp_no_comments')});
-      ddpSyncState();
-      core.osd(t('ddp_no_comments'));
-      ddpFallbackToLocal(true);
-      return;
-    }
-
-    var converted = ddpConvertComments(data.comments);
-
-    if (converted.comments.length === 0) {
-      // Treat entirely malformed downloads as failures, preserving any stale cache.
-      commitDdpState({status: 'error', error: t('ddp_no_comments')});
-      ddpSyncState();
-      core.osd(t('ddp_no_comments'));
-      ddpFallbackToLocal(true);
-      return;
-    }
+    const converted = Array.isArray(data.comments) && ddpConvertComments(data.comments);
+    if (!converted || converted.comments.length === 0) return finishDdpFailure(t('ddp_no_comments'), t('ddp_no_comments'));
 
     let cachedAt = Date.now();
     currentDdpCache = {episodeId: episodeId, animeTitle: animeTitle, episodeTitle: episodeTitle,
@@ -1090,12 +1042,13 @@ function ddpLoadComments(episodeId, animeTitle, episodeTitle, forceLoad, origin,
     ddpSyncState();
     ddpAddToFileListAndLoad(episodeId, animeTitle, episodeTitle, converted, forceLoad, true);
   }).catch(function(err) {
-    if (videoUrl !== currentVideoUrl || loadGeneration !== danmakuLoadGeneration || requestGeneration !== ddpRequestGeneration) return;
-    commitDdpState({status: 'error', error: ddpErrStr(err)});
-    ddpSyncState();
-    core.osd(t('ddp_load_failed'));
-    ddpFallbackToLocal(true);
+    if (isCurrent()) finishDdpFailure(ddpErrStr(err), t('ddp_load_failed'));
   });
+}
+
+function ddpResponseFailed(res, data) {
+  return !data || typeof data !== 'object' || Array.isArray(data) || data.success === false ||
+    (res && typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300));
 }
 
 function ddpFallbackToLocal(allowStale) {
@@ -1395,6 +1348,8 @@ function playbackSnapshot() {
 }
 
 function resetOverlayTimeUpdates() {
+  if (overlayTimeAckTimer !== null) clearTimeout(overlayTimeAckTimer);
+  overlayTimeAckTimer = null;
   overlayTimeInFlight = null;
   overlayTimePending = null;
 }
@@ -1407,6 +1362,23 @@ function browserNeedsTime() {
   return danmakuBrowserWatch && pluginState.danmakuBrowserVisible && !awaitingFileLoaded && currentVideoUrl !== null;
 }
 
+function checkOverlayTimeAck() {
+  overlayTimeAckTimer = null;
+  const flight = overlayTimeInFlight;
+  if (!flight) return;
+  const remaining = flight.deadline - Date.now();
+  if (remaining > 0) {
+    overlayTimeAckTimer = setTimeout(checkOverlayTimeAck, Math.min(remaining, OVERLAY_TIME_ACK_TIMEOUT_MS));
+    return;
+  }
+  overlayTimeInFlight = null;
+  if (overlayTimePending) overlayTimePending.seek ||= flight.seek;
+  else if (!flight.retried) {
+    overlayTimePending = {time: flight.time, seek: flight.seek, sourceId: flight.sourceId, retried: true};
+  }
+  flushOverlayTimeUpdate();
+}
+
 function flushOverlayTimeUpdate() {
   if (overlayTimeInFlight || !overlayTimePending) return;
   if (!overlayNeedsTime()) {
@@ -1416,14 +1388,11 @@ function flushOverlayTimeUpdate() {
   let pending = overlayTimePending;
   overlayTimePending = null;
   if (pending.sourceId !== overlayLoadId) return;
-  let message = {
-    time: pending.time, seek: pending.seek, sourceId: pending.sourceId,
-    timeId: ++overlayTimeUpdateId
-  };
-  // The reply only acknowledges delivery of the anchor, not drawing or
-  // compositor presentation. Keep one native evaluation in flight.
-  overlayTimeInFlight = message;
-  overlayPostMessage('time-update', message);
+  pending.timeId = ++overlayTimeUpdateId;
+  pending.deadline = Date.now() + OVERLAY_TIME_ACK_TIMEOUT_MS;
+  overlayTimeInFlight = pending;
+  if (overlayTimeAckTimer === null) overlayTimeAckTimer = setTimeout(checkOverlayTimeAck, OVERLAY_TIME_ACK_TIMEOUT_MS);
+  overlayPostMessage('time-update', {time: pending.time, seek: pending.seek, sourceId: pending.sourceId, timeId: pending.timeId});
 }
 
 function queueOverlayTimeUpdate(time, seek) {
@@ -1573,36 +1542,17 @@ function isValidCssTextShadowBlur(value) {
 function registerSidebarHandlers() {
   sidebarOnMessage("toggle-danmaku", function () { toggleDanmaku(); });
 
-  // [message, state property, payload field, validator]. Persistence lives in commitState.
-  let isCanvasMode = function (value) { return value === 'css' || value === 'default'; };
-  let isNonNegative = function (value) { return isFiniteNumber(value) && value >= 0; };
-  let isPositive = function (value) { return isFiniteNumber(value) && value > 0; };
-  let isOpacity = function (value) { return isFiniteNumber(value) && value >= 0 && value <= 1; };
-  [
-    ['set-opacity', 'canvasOpacity', 'opacity', isOpacity], ['set-fontscale', 'canvasFontScale', 'scale', isPositive],
-    ['set-canvas-mode', 'currentCanvasMode', 'mode', isCanvasMode], ['set-stroke-opacity', 'strokeOpacity', 'opacity', isOpacity],
-    ['set-stroke-width', 'strokeWidth', 'width', isNonNegative], ['set-stroke-color', 'strokeColor', 'color', isHexColor],
-    ['set-stroke-inversion-color', 'strokeInversionColor', 'color', isHexColor], ['set-comment-limit', 'commentLimit', 'limit', isNonNegative],
-    ['set-scroll-speed', 'scrollSpeed', 'speed', isPositive]
-  ].forEach(function (entry) {
-    sidebarOnMessage(entry[0], function (data) {
-      if (!entry[3](data[entry[2]])) return;
-      let patch = {};
-      patch[entry[1]] = data[entry[2]];
-      commitState(patch);
+  for (const [key, [message, field, validate]] of Object.entries(overlayStateBindings)) {
+    if (!validate) continue;
+    sidebarOnMessage(message, function (data) {
+      if (validate(data[field])) commitState({[key]: data[field]});
     });
-  });
-
-  sidebarOnMessage("set-css-text-shadow-blur", function (data) {
-    if (isValidCssTextShadowBlur(data.blur)) commitState({cssTextShadowBlur: data.blur});
-  });
+  }
 
   sidebarOnMessage("set-danmaku-force-simplified", function (data) {
     if (typeof data.value !== 'boolean') return;
     commitState({danmakuForceSimplified: data.value});
-
-    resendDanmakuToOverlay();
-    notifyBrowserDataChanged();
+    refreshDanmakuProjection();
   });
 
   sidebarOnMessage("set-danmaku-auto-offset", function (data) {
@@ -1636,14 +1586,14 @@ function registerSidebarHandlers() {
 
   sidebarOnMessage("set-danmaku-filter", function (data) {
     if (data.startDay === undefined || data.endDay === undefined) return;
-    if (applyDanmakuFilter(data.startDay, data.endDay)) notifyBrowserDataChanged();
+    applyDanmakuFilter(data.startDay, data.endDay);
   });
 
   sidebarOnMessage("set-danmaku-filter-density", function (data) {
     // 0 is the explicit "unlimited" value; a missing field is not.
     if (!isFiniteNumber(data.density) || data.density < 0) return;
-    applyDanmakuFilterDensity(data.density);
-    notifyBrowserDataChanged();
+    commitState({danmakuFilterDensity: data.density});
+    refreshDanmakuProjection(true);
   });
 
   sidebarOnMessage("danmaku-blocklist-set-enabled", function (data) {
@@ -1651,10 +1601,7 @@ function registerSidebarHandlers() {
     commitState({danmakuBlocklistEnabled: data.enabled});
 
     // An empty blocklist cannot change the projection, so skip the rebuild.
-    if (pluginState.danmakuBlocklist.length > 0) {
-      notifyBrowserDataChanged();
-      resendDanmakuToOverlay();
-    }
+    if (pluginState.danmakuBlocklist.length > 0) refreshDanmakuProjection();
   });
 
   sidebarOnMessage("danmaku-blocklist-add", function (data) {
@@ -1663,9 +1610,7 @@ function registerSidebarHandlers() {
     if (!w) return;
     if (pluginState.danmakuBlocklist.indexOf(w) !== -1) return;
     commitState({danmakuBlocklist: pluginState.danmakuBlocklist.concat(w)});
-
-    notifyBrowserDataChanged();
-    resendDanmakuToOverlay();
+    if (pluginState.danmakuBlocklistEnabled) refreshDanmakuProjection();
   });
 
   // Remove by value because the list may change between rendering and clicking.
@@ -1674,9 +1619,7 @@ function registerSidebarHandlers() {
     var idx = word !== null ? pluginState.danmakuBlocklist.indexOf(word) : -1;
     if (idx < 0) return;
     commitState({danmakuBlocklist: pluginState.danmakuBlocklist.filter(function (_, i) { return i !== idx; })});
-
-    notifyBrowserDataChanged();
-    resendDanmakuToOverlay();
+    if (pluginState.danmakuBlocklistEnabled) refreshDanmakuProjection();
   });
 
   sidebarOnMessage("danmaku-position-filter-set", function (data) {
@@ -1684,9 +1627,7 @@ function registerSidebarHandlers() {
     let bottom = typeof data.danmakuBlockBottomEnabled === 'boolean' ? data.danmakuBlockBottomEnabled : pluginState.danmakuBlockBottomEnabled;
     if (top !== pluginState.danmakuBlockTopEnabled || bottom !== pluginState.danmakuBlockBottomEnabled) {
       commitState({danmakuBlockTopEnabled: top, danmakuBlockBottomEnabled: bottom});
-
-      notifyBrowserDataChanged();
-      resendDanmakuToOverlay();
+      refreshDanmakuProjection();
     }
   });
 
@@ -1711,8 +1652,7 @@ function registerSidebarHandlers() {
 
     if (!Object.keys(patch).length) return;
     commitState(patch);
-    notifyBrowserDataChanged();
-    resendDanmakuToOverlay();
+    refreshDanmakuProjection();
   });
 
   sidebarOnMessage("danmaku-browser-vis-set", function (data) {
