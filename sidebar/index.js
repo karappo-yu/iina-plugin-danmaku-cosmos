@@ -1608,13 +1608,14 @@ function browserFollowToLive() {
 
 let browserListId = 0;
 let browserPendingList = null;
-let browserDataLoaded = false;
+let browserRefreshNeeded = true;
 var browserLastRefreshRequest = 0;
 
-// Throttle recovery requests to avoid a loop when list data is missing.
-function requestBrowserDataRefresh() {
+// Throttle IPC-triggered retries. An expired transfer already waited for its deadline.
+function requestBrowserDataRefresh(expired = false) {
+  if (activeTabName !== 'filter' || document.visibilityState === 'hidden' || !browserVisToggle?.checked) return;
   var now = Date.now();
-  if (now - browserLastRefreshRequest < 1500) return;
+  if (!expired && now - browserLastRefreshRequest < 1500) return;
   browserLastRefreshRequest = now;
   iina.postMessage("danmaku-browser-request", {});
   iina.postMessage("danmaku-browser-watch", { watch: true });
@@ -1634,12 +1635,16 @@ onPluginMessage("danmaku-browser-data", function (data) {
     if (!done) pending.timer = setTimeout(function () {
       if (browserPendingList !== pending) return;
       browserPendingList = null;
-      if (activeTabName === 'filter' && document.visibilityState !== 'hidden' && browserVisToggle?.checked) requestBrowserDataRefresh();
+      browserRefreshNeeded = true;
+      requestBrowserDataRefresh(true);
     }, 2000);
   }
   const pending = browserPendingList;
   if (!pending || listId !== pending.listId || chunkIndex !== pending.next) {
-    if (listId > browserListId) requestBrowserDataRefresh();
+    if (listId > browserListId || (pending && listId === pending.listId && chunkIndex > pending.next)) {
+      browserRefreshNeeded = true;
+      requestBrowserDataRefresh();
+    }
     return;
   }
   pending.next++;
@@ -1651,7 +1656,7 @@ onPluginMessage("danmaku-browser-data", function (data) {
   clearTimeout(pending.timer);
   browserPendingList = null;
   browserList.items = pending.items;
-  browserDataLoaded = true;
+  browserRefreshNeeded = false;
   browserList.rowNodes.forEach(function (el) { el.remove(); });
   browserList.rowNodes.clear();
   var maxScroll = Math.max(0, browserList.items.length * BROWSER_ROW_H - browserList.el.clientHeight);
@@ -1678,7 +1683,7 @@ onPluginMessage("danmaku-visible-time", function (data) {
   var vpos = Math.round((data.time + (data.offset || 0)) * 100);
   browserVpos = vpos;
   if (!browserVisToggle || !browserVisToggle.checked) return;
-  if (!browserDataLoaded && !browserPendingList) requestBrowserDataRefresh();
+  if (browserRefreshNeeded && !browserPendingList) requestBrowserDataRefresh();
   browserUpdateLiveUI();
   if (browserFollowLive) browserFollowToLive();
 });
@@ -1736,7 +1741,9 @@ if (browserVisToggle) {
   browserVisToggle.addEventListener("change", function () {
     var v = browserVisToggle.checked;
     applyBrowserVis(v);
-    iina.postMessage("danmaku-browser-vis-set", { visible: v });
+    const data = {visible: v};
+    if (v && browserRefreshNeeded && !browserPendingList) data.refresh = true;
+    iina.postMessage("danmaku-browser-vis-set", data);
   });
 }
 

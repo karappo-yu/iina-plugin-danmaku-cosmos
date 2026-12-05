@@ -2645,6 +2645,49 @@ test('a lost time acknowledgment resends the latest anchor and preserves an unco
   assert.equal(updates().length, 4, 'a video reset cancels the old watchdog');
 });
 
+for (const release of ['timeout', 'acknowledgment']) {
+  test(`a newer seek prevents an old anchor on ${release}`, () => {
+    const h = createHarness(true); h.readyOverlay(); h.setVideo('file:///videos/A.mp4');
+    h.setPaused(true);
+    let now = Date.now();
+    h.context.Date = class extends Date { static now() { return now; } };
+    const updates = () => h.overlayMessages.filter(m => m.name === 'time-update').map(m => [m.data.time, m.data.seek]);
+    h.emitEvent('mpv.seek');
+    h.setMpv('time-pos', 10);
+    h.emitEvent('mpv.playback-restart');
+    if (release === 'acknowledgment') h.emitEvent('mpv.time-pos.changed', 11);
+
+    h.emitEvent('mpv.seek');
+    h.emitEvent('mpv.time-pos.changed', 30);
+    if (release === 'timeout') {
+      now += 1000;
+      h.runTimers(1000);
+    } else h.ackTimeUpdate();
+    assert.deepEqual(updates(), [[10, true]]);
+    assert.equal(h.pendingTimers(1000).length, 0);
+
+    h.setMpv('time-pos', 30.033);
+    h.emitEvent('mpv.playback-restart');
+    assert.deepEqual(updates(), [[10, true], [30.033, true]]);
+    h.ackTimeUpdate();
+    assert.equal(h.pendingTimers(1000).length, 0, 'an empty queue cancels the acknowledgment timer');
+  });
+}
+
+test('reopening an abandoned sidebar transfer sends one fresh revision', () => {
+  const h = createHarness(true); h.readyOverlay(); h.setVideo('file:///videos/A.mp4');
+  h.emitSidebar('danmaku-browser-watch', {watch: true});
+  const lists = () => h.sidebarMessages.filter(m => m.name === 'danmaku-browser-data');
+  h.emitSidebar('danmaku-browser-vis-set', {visible: false});
+  const before = lists().length;
+  h.emitSidebar('danmaku-browser-vis-set', {visible: true, refresh: true});
+  assert.equal(lists().length, before + 1, 'a sidebar retry needs no pending main-process change');
+  h.emitSidebar('danmaku-browser-vis-set', {visible: false});
+  h.emitSidebar('danmaku-browser-request');
+  h.emitSidebar('danmaku-browser-vis-set', {visible: true, refresh: true});
+  assert.equal(lists().length, before + 2, 'the sidebar retry and deferred update share one transfer');
+});
+
 test('video reset drops old pending time without waiting for its acknowledgment', () => {
   const h = createHarness(true); h.readyOverlay(); h.setVideo('file:///videos/A.mp4');
   h.overlayMessages.length = 0;

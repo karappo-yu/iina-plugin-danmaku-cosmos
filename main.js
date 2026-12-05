@@ -1373,8 +1373,8 @@ function checkOverlayTimeAck() {
   }
   overlayTimeInFlight = null;
   if (overlayTimePending) overlayTimePending.seek ||= flight.seek;
-  else if (!flight.retried) {
-    overlayTimePending = {time: flight.time, seek: flight.seek, sourceId: flight.sourceId, retried: true};
+  else if (flight.retryable && !videoSeekInProgress) {
+    overlayTimePending = {time: flight.time, seek: flight.seek, sourceId: flight.sourceId, retryable: false};
   }
   flushOverlayTimeUpdate();
 }
@@ -1402,7 +1402,7 @@ function queueOverlayTimeUpdate(time, seek) {
   // A seek remains necessary even if ordinary progress replaces its target
   // before the busy WebView has acknowledged the previous message.
   let pendingSeek = overlayTimePending && overlayTimePending.sourceId === overlayLoadId && overlayTimePending.seek;
-  overlayTimePending = {time: time, seek: !!seek || !!pendingSeek, sourceId: overlayLoadId};
+  overlayTimePending = {time: time, seek: !!seek || !!pendingSeek, sourceId: overlayLoadId, retryable: true};
   flushOverlayTimeUpdate();
 }
 
@@ -1661,7 +1661,7 @@ function registerSidebarHandlers() {
       commitState({danmakuBrowserVisible: data.visible});
       syncTimeObserver();
 
-      if (pluginState.danmakuBrowserVisible && browserDataPending) {
+      if (pluginState.danmakuBrowserVisible && (browserDataPending || data.refresh === true)) {
         browserDataPending = false;
         sendDanmakuBrowserData(buildDanmakuBrowserList());
       } else if (!wasVisible && browserNeedsTime()) {
@@ -1848,6 +1848,9 @@ event.on("mpv.seek", function () {
   // moving target even if the previous seek has yet to decode a frame.
   previewPausedSeek = videoSeekInProgress && mpv.getFlag('pause');
   videoSeekInProgress = true;
+  // An ACK or timeout can still arrive for an anchor sampled before this seek.
+  overlayTimePending = null;
+  if (overlayTimeInFlight) overlayTimeInFlight.retryable = false;
 });
 
 event.on("mpv.playback-restart", function () {
@@ -1884,7 +1887,8 @@ function registerOverlayHandlers() {
         !overlayTimeInFlight || data.sourceId !== overlayLoadId ||
         data.timeId !== overlayTimeInFlight.timeId || data.sourceId !== overlayTimeInFlight.sourceId) return;
     overlayTimeInFlight = null;
-    flushOverlayTimeUpdate();
+    if (overlayTimePending) flushOverlayTimeUpdate();
+    else resetOverlayTimeUpdates();
   });
 
   overlayOnMessage("danmaku-load-result", function (data) {

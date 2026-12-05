@@ -554,17 +554,26 @@ test('browser timestamps format inset positions before video start', () => {
   assert.equal(context.browserFmtTime(-1), '00:00');
 });
 
-test('the browser list commits only complete revisions and ignores delayed chunks', () => {
+function createBrowserListHarness() {
   const h = createSidebar();
   const list = h.context.browserList;
   list.spacerEl = h.document.createElement('DIV');
   list.emptyEl = h.document.createElement('DIV');
   list.el.clientHeight = 200;
   list.el.scrollTop = 0;
-  const labels = () => Array.from(list.items, item => item.text);
-  const chunk = (listId, chunkIndex, done, text) => h.emit('danmaku-browser-data', {
-    listId, chunkIndex, done, items: [{t: chunkIndex * 100, text}],
-  });
+  return {...h,
+    toggle: h.elements.get('danmaku-browser-vis-toggle'),
+    labels: () => Array.from(list.items, item => item.text),
+    requests: () => h.messages.filter(m => m.name === 'danmaku-browser-request').length,
+    chunk(listId, chunkIndex, done, text) {
+      h.emit('danmaku-browser-data', {listId, chunkIndex, done, items: [{t: chunkIndex * 100, text}]});
+    },
+  };
+}
+
+test('the browser list commits only complete revisions and ignores delayed chunks', () => {
+  const h = createBrowserListHarness();
+  const {chunk, labels, requests} = h;
   chunk(1, 0, true, 'visible');
   chunk(2, 0, false, 'older first');
   chunk(3, 0, false, 'newer first');
@@ -577,13 +586,57 @@ test('the browser list commits only complete revisions and ignores delayed chunk
   assert.deepEqual(labels(), ['newer first', 'newer second', 'newer last']);
 
   h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
-  h.elements.get('danmaku-browser-vis-toggle').checked = true;
-  const requests = () => h.messages.filter(m => m.name === 'danmaku-browser-request').length;
+  h.toggle.checked = true;
   const previous = requests();
   chunk(4, 0, false, 'incomplete');
   h.flush();
   assert.equal(requests(), previous + 1);
   assert.deepEqual(labels(), ['newer first', 'newer second', 'newer last']);
+});
+
+test('reopening a hidden browser list recovers a discarded revision without a time update', () => {
+  const h = createBrowserListHarness();
+  h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
+  h.toggle.checked = true;
+  h.chunk(1, 0, true, 'complete');
+  h.chunk(2, 0, false, 'incomplete');
+  h.toggle.checked = false;
+  h.toggle.fire('change');
+  const previous = h.requests();
+  h.flush();
+  assert.equal(h.requests(), previous);
+  assert.deepEqual(h.labels(), ['complete']);
+
+  h.toggle.checked = true;
+  h.toggle.fire('change');
+  assert.deepEqual({...h.messages.at(-1).data}, {visible: true, refresh: true});
+  assert.deepEqual(h.labels(), ['complete']);
+  h.chunk(3, 0, true, 'recovered');
+  assert.deepEqual(h.labels(), ['recovered']);
+
+  h.toggle.checked = false;
+  h.toggle.fire('change');
+  h.toggle.checked = true;
+  h.toggle.fire('change');
+  assert.deepEqual({...h.messages.at(-1).data}, {visible: true}, 'a completed revision clears the recovery request');
+});
+
+test('a gap in a visible browser list requests recovery before the transfer times out', () => {
+  const h = createBrowserListHarness();
+  h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
+  h.toggle.checked = true;
+  h.chunk(1, 0, true, 'complete');
+  h.chunk(2, 0, false, 'first');
+  const previous = h.requests();
+  h.chunk(2, 2, true, 'gap');
+  assert.equal(h.requests(), previous + 1);
+  assert.deepEqual(h.labels(), ['complete']);
+  h.chunk(2, 2, true, 'duplicate');
+  assert.equal(h.requests(), previous + 1, 'repeated gaps are throttled');
+  h.chunk(3, 0, true, 'recovered');
+  h.flush();
+  assert.equal(h.requests(), previous + 1, 'a completed revision cancels the prior timeout');
+  assert.deepEqual(h.labels(), ['recovered']);
 });
 
 test('style preset buttons unhighlight when stylePreset becomes custom', () => {
