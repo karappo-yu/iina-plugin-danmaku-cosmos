@@ -118,6 +118,24 @@ test('progress subscribes only for a dispatched source or a visible watching sid
   assert.deepEqual(Array.from(timeMessages(), m => m.data.time), [63, 64]);
 });
 
+test('high-frequency playback progress and frames are silent', () => {
+  const h = connectedHarness(false);
+  const mainLogs = h.main.logs.length;
+  const overlayLogs = h.overlay.logs.length;
+  const renderer = h.overlay.instances[0];
+  const initialDraws = renderer.draws.length;
+  for (let frame = 1; frame <= 600; frame++) {
+    h.overlay.advance(1000 / 60);
+    h.main.emitEvent('mpv.time-pos.changed', frame / 60);
+    h.drainMessages();
+    h.overlay.flushFrames();
+  }
+  assert.equal(h.main.overlayMessages.filter(message => message.name === 'time-update').length, 600);
+  assert.equal(renderer.draws.length - initialDraws, 600);
+  assert.equal(h.main.logs.length, mainLogs);
+  assert.equal(h.overlay.logs.length, overlayLogs);
+});
+
 for (const paused of [true, false]) {
   test(`arrow seeks draw only landed positions across separate frames (paused=${paused})`, () => {
     const h = connectedHarness(paused);
@@ -227,31 +245,38 @@ test('a delayed A time message and reply cannot affect B or release its pending 
   assert.equal(renderer.draws.at(-1), 300);
 });
 
-test('a cache pause and recovery during a seek keep the last rendered time until landing', () => {
-  const h = connectedHarness(false);
-  const renderer = h.overlay.instances[0];
-  // Native state can advance before IINA delivers the seek event to the plugin.
-  h.main.setMpv('seeking', true);
-  h.main.setMpv('time-pos', 17.25);
-  h.main.setMpv('paused-for-cache', true);
-  h.main.emitEvent('mpv.pause.changed');
-  h.drainMessages();
-  h.overlay.flushFrames();
-  h.overlay.advance(500);
-  assert.equal(h.overlay.context.getVideoTimeSec(), 0);
+const cacheSignals = ['mpv.pause.changed', 'mpv.cache-buffering-state.changed'];
+for (const entry of cacheSignals) for (const recovery of cacheSignals) {
+  test(`seek keeps its last rendered frame through ${entry} entry and ${recovery} recovery`, () => {
+    const h = connectedHarness(false);
+    const renderer = h.overlay.instances[0];
+    // Native state can advance before IINA delivers the seek event to the plugin.
+    h.main.setMpv('seeking', true);
+    h.main.setMpv('time-pos', 17.25);
+    h.main.setMpv('paused-for-cache', true);
+    h.main.emitEvent(entry, 10);
+    h.drainMessages();
+    h.overlay.flushFrames();
+    h.overlay.advance(500);
+    assert.equal(h.overlay.context.getVideoTimeSec(), 0);
 
-  h.main.emitEvent('mpv.seek');
-  emitCacheState(h, 100, 17.25);
-  h.drainMessages();
-  h.overlay.flushFrames();
-  assert.equal(renderer.draws.at(-1), 0);
-  h.main.setMpv('time-pos', 20);
-  h.main.setMpv('seeking', false);
-  h.main.emitEvent('mpv.playback-restart');
-  h.drainMessages();
-  h.overlay.flushFrames();
-  assert.equal(renderer.draws.at(-1), 2000);
-});
+    h.main.emitEvent('mpv.seek');
+    // The flag can clear before playback-restart reaches the plugin.
+    h.main.setMpv('seeking', false);
+    h.main.setMpv('paused-for-cache', false);
+    h.main.emitEvent(recovery, 100);
+    h.drainMessages();
+    h.overlay.flushFrames();
+    assert.equal(h.overlay.context.getVideoTimeSec(), 0);
+    assert.equal(renderer.draws.at(-1), 0);
+
+    h.main.setMpv('time-pos', 20);
+    h.main.emitEvent('mpv.playback-restart');
+    h.drainMessages();
+    h.overlay.flushFrames();
+    assert.equal(renderer.draws.at(-1), 2000);
+  });
+}
 
 test('cache stalls freeze and recover at native video time without a user pause event', () => {
   const h = connectedHarness(false);

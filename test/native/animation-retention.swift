@@ -1,6 +1,5 @@
-// Manual macOS regression: swiftc test/native/animation-retention.swift -o /tmp/danmaku-animation-test
-// /tmp/danmaku-animation-test "$PWD"
-// The private GC selector is used only by this isolated test application.
+// WebKit bug 318856: canceled animations can retain the timeline, effect and DOM.
+// This isolated WKWebView needs a visible window for requestAnimationFrame.
 import Cocoa
 import WebKit
 

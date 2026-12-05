@@ -62,6 +62,8 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
   const fileReads = [];
   const directoryReads = [];
   const osdMessages = [];
+  const logs = [];
+  let preferenceSyncCount = 0;
   const throwingReads = new Set();
   let chosenFile = null;
   let chooseFileHandler = () => Promise.resolve(chosenFile);
@@ -98,6 +100,10 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
   const overlayOpacities = [];
   const nativeOverlayOperations = [];
   let nativeOverlayHidden = true;
+  function receiveWebViewMessage(data) {
+    assert.equal(Object.prototype.toString.call(data), '[object Object]', 'IINA expects a plain object');
+    return JSON.parse(data.__encoded ? decodeURIComponent(data.__encoded) : JSON.stringify(data));
+  }
   const iina = {
     overlay: {
       loadFile() { overlayHandlers.clear(); },
@@ -105,7 +111,7 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
       hide() { nativeOverlayHidden = true; overlayVisibility.push('hide'); nativeOverlayOperations.push({name: 'hide'}); },
       setOpacity(value) { overlayOpacities.push(value); nativeOverlayOperations.push({name: 'opacity', value}); },
       postMessage(name, data) {
-        const payload = JSON.parse(data.__encoded ? decodeURIComponent(data.__encoded) : JSON.stringify(data));
+        const payload = receiveWebViewMessage(data);
         overlayMessages.push({name, wire: data, data: payload});
         nativeOverlayOperations.push({name: 'message', key: name});
       },
@@ -113,7 +119,7 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
     },
     sidebar: {
       loadFile() { sidebarHandlers.clear(); },
-      postMessage(name, data) { sidebarMessages.push({ name, wire: data, data: JSON.parse(data.__encoded ? decodeURIComponent(data.__encoded) : JSON.stringify(data)) }); },
+      postMessage(name, data) { sidebarMessages.push({name, wire: data, data: receiveWebViewMessage(data)}); },
       onMessage(name, handler) { registerMessage(sidebarHandlers, name, handler); },
     },
     event: {
@@ -122,7 +128,7 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
         eventHandlers.set(name, (eventHandlers.get(name) || []).filter((item) => item !== handler));
       },
     },
-    console: { log() {} },
+    console: { log(message) { logs.push(message); } },
     menu: {
       addItem(item) { menuItems.push(item); },
       item(label, callback, options) { return { label, callback, options }; },
@@ -152,7 +158,7 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
     preferences: {
       get(key) { return preferences.get(key); },
       set(key, value) { preferences.set(key, value); },
-      sync() {},
+      sync() { preferenceSyncCount++; },
     },
     mpv: {
       getFlag(name) { return !!mpvValues[name]; },
@@ -177,9 +183,14 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
     },
   };
 
+  let loadingEntry = true;
   const context = vm.createContext({
     iina,
-    require: name => require(path.join(__dirname, '..', name)),
+    require(name) {
+      assert.ok(loadingEntry, `IINA has no package resolver during callbacks: ${name}`);
+      assert.ok(name.startsWith('./') && !name.split('/').includes('..'), `Require must resolve inside the plugin: ${name}`);
+      return require(path.join(__dirname, '..', name));
+    },
     Promise,
     Date,
     JSON,
@@ -199,6 +210,7 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
     clearTimeout(id) { timers.delete(id); },
   });
   vm.runInContext(MAIN_JS, context, { filename: 'main.js' });
+  loadingEntry = false;
   emit(eventHandlers, 'iina.window-loaded');
 
   function emit(map, name, data) {
@@ -218,6 +230,8 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
   return {
     context,
     preferences,
+    logs,
+    get preferenceSyncCount() { return preferenceSyncCount; },
     httpRequests,
     overlayMessages,
     overlayVisibility,
@@ -2736,6 +2750,47 @@ test('WebView navigation invalidates old render acknowledgments before the next 
   h.emitOverlay('overlay-ready');
   h.ackLoad();
   assert.equal(h.context.pluginState.currentDanmakuStatus.isLoaded, true);
+});
+
+test('rapid setting edits persist immediately and batch native preference sync', () => {
+  const h = createHarness(true);
+  h.emitSidebar('set-opacity', {opacity: 0.4});
+  h.emitSidebar('set-fontscale', {scale: 0.5});
+  assert.equal(h.preferences.get('danmakuCanvasOpacity'), 0.4);
+  assert.equal(h.preferences.get('niconicommentsFontScale'), 0.5);
+  assert.equal(h.preferenceSyncCount, 0);
+  h.runTimers(250);
+  assert.equal(h.preferenceSyncCount, 1);
+});
+
+test('every preset has a sidebar button and values representable by its controls', () => {
+  const h = createHarness(true);
+  const presets = vm.runInContext('STYLE_PRESETS', h.context);
+  const html = fs.readFileSync(path.join(__dirname, '..', 'sidebar', 'index.html'), 'utf8');
+  const buttons = Array.from(html.matchAll(/\bdata-preset="([^"]+)"/g), match => match[1]);
+  assert.deepEqual(buttons.sort(), Object.keys(presets).sort());
+  const sliders = [
+    ['canvasFontScale', 'fontsize-slider', 100],
+    ['danmakuFontWeight', 'danmaku-font-weight-slider', 1],
+    ['strokeOpacity', 'stroke-opacity-slider', 100],
+    ['strokeWidth', 'stroke-width-slider', 1],
+    ['cssTextShadowBlur', 'css-text-shadow-blur-slider', 1],
+    ['scrollSpeed', 'speed-slider', 100],
+  ];
+  for (const [key, id, scale] of sliders) {
+    const input = Array.from(html.matchAll(/<input\b[^>]+>/g), match => match[0])
+      .find(tag => tag.includes(`id="${id}"`));
+    assert.ok(input, id);
+    const attr = name => Number(input.match(new RegExp(`\\b${name}="([^"]+)"`))?.[1]);
+    assert.match(input, /\btype="range"/);
+    const min = attr('min'), max = attr('max'), step = attr('step');
+    for (const [name, preset] of Object.entries(presets)) {
+      const value = preset[key] * scale;
+      const steps = (value - min) / step;
+      assert.ok(value >= min && value <= max && Math.abs(steps - Math.round(steps)) < 1e-9,
+        `${name}.${key} must fit the ${id} range and step`);
+    }
+  }
 });
 
 test('presets commit and transmit complete appearance tuples atomically', () => {
