@@ -951,3 +951,15 @@ for (const action of ['clear', 'disable', 'replacement', 'failure']) {
     assert.equal(h.read('canvasForceDrawPending'), false);
   });
 }
+
+test('stale, malformed and invalid playback updates leave the active clock intact', () => {
+  const h = harness();
+  h.send('load-danmaku', {loadId: 2, comments: [], playback: {enabled: true, time: 20, speed: 2, paused: false}});
+  h.send('playback-speed', {sourceId: 1, speed: 5});
+  h.send('playback-speed', {sourceId: 2, speed: Infinity});
+  h.send('playback-speed', {__encoded: '%x'});
+  h.send('toggle-danmaku', {__encoded: 'null'});
+  h.advance(1000);
+  assert.equal(h.context.getVideoTimeSec(), 22);
+  assert.equal(h.read('danmakuVisible'), true);
+});

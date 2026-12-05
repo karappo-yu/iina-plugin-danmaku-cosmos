@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="stylesheet" href="index.css?v=66" />
+  <link rel="stylesheet" href="index.css?v=67" />
   <title>Danmaku Control</title>
 </head>
 
@@ -12,7 +12,7 @@
   <div id="root">
 
     <div class="tabbar">
-      <div class="tab active" data-tab="basic" data-clickable>
+      <button type="button" class="tab active" data-tab="basic" aria-controls="tab-basic" aria-pressed="true">
         <svg viewBox="0 0 64 64">
           <path d="M25 14L18 7M39 14L46 7" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
           <rect x="8" y="18" width="38" height="30" rx="7" fill="none" stroke="currentColor" stroke-width="3.5"/>
@@ -24,8 +24,8 @@
           <path d="M47 37V49M41 43H53M43 39L51 47M51 39L43 47" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
         </svg>
         <span data-i18n="tab_basic">基础</span>
-      </div>
-      <div class="tab" data-tab="advanced" data-clickable>
+      </button>
+      <button type="button" class="tab" data-tab="advanced" aria-controls="tab-advanced" aria-pressed="false">
         <svg viewBox="0 0 64 64">
           <path d="M25 14L18 7M39 14L46 7" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
           <rect x="8" y="18" width="44" height="30" rx="7" fill="none" stroke="currentColor" stroke-width="3.5"/>
@@ -41,14 +41,14 @@
           <path d="M16 49L13 54M44 49L47 54" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
         </svg>
         <span data-i18n="tab_advanced">高级</span>
-      </div>
-      <div class="tab" data-tab="filter" data-clickable>
+      </button>
+      <button type="button" class="tab" data-tab="filter" aria-controls="tab-filter" aria-pressed="false">
         <svg viewBox="0 0 64 64">
           <path d="M14 16H50L37 36V50L27 46V36Z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/>
           <path d="M27 44L22 48" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
         </svg>
         <span data-i18n="tab_filter">过滤</span>
-      </div>
+      </button>
     </div>
 
     <div id="tab-basic" class="pane-stack">
@@ -63,31 +63,24 @@
             </svg>
             <span class="track-section-title" data-i18n="danmaku_visible">弹幕开关</span>
           </div>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="toggle-danmaku" checked />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="toggle-danmaku" data-i18n-aria-label="danmaku_visible" checked />
         </div>
         <div id="danmaku-file-list-container"></div>
       </div>
 
       <div class="iina-card sources-actions-card">
-        <div class="danmaku-file-list-footer">
-          <div class="danmaku-file-list-actions">
-            <button id="danmaku-file-add-btn" class="danmaku-file-action-btn" data-i18n="file_add">本地添加</button>
-            <button id="dandanplay-match-btn" class="danmaku-file-action-btn" data-i18n="dandanplay_match">网络匹配</button>
-            <button id="dandanplay-search-btn" class="danmaku-file-action-btn" data-i18n="dandanplay_search">搜索</button>
-          </div>
+        <div class="danmaku-file-list-actions">
+          <button id="danmaku-file-add-btn" class="danmaku-file-action-btn" data-i18n="file_add">本地添加</button>
+          <button id="dandanplay-match-btn" class="danmaku-file-action-btn" data-i18n="dandanplay_match">网络匹配</button>
+          <button id="dandanplay-search-btn" class="danmaku-file-action-btn" data-i18n="dandanplay_search">搜索</button>
         </div>
 
         <div id="dandanplay-section">
           <div id="dandanplay-error" class="dandanplay-error" style="display:none"></div>
-          <div id="dandanplay-matches">
-            <div id="dandanplay-matches-list" style="display:none"></div>
-          </div>
+          <div id="dandanplay-matches-list" style="display:none"></div>
           <div id="dandanplay-search-panel" style="display:none">
             <div class="dandanplay-search-input-row">
-              <input type="text" id="dandanplay-search-input" data-clickable data-i18n-placeholder="dandanplay_search_placeholder" placeholder="动画标题..." />
+              <input type="text" id="dandanplay-search-input" data-i18n-aria-label="dandanplay_search_placeholder" data-clickable data-i18n-placeholder="dandanplay_search_placeholder" placeholder="动画标题..." />
               <button id="dandanplay-search-go-btn" class="danmaku-file-action-btn" data-clickable data-i18n="dandanplay_search_go">搜索</button>
             </div>
             <div id="dandanplay-search-results" style="display:none">
@@ -135,7 +128,7 @@
             <span id="density-count" class="section-meta"></span>
           </div>
           <div class="control-row">
-            <input type="range" id="density-slider" data-clickable min="50" max="550" step="50" value="550" class="slider" />
+            <input type="range" id="density-slider" data-i18n-aria-label="density_filter" data-clickable min="50" max="550" step="50" value="550" class="slider" />
             <span id="density-value" class="value-text" data-i18n="unlimited">无限制</span>
           </div>
         </div>
@@ -143,7 +136,7 @@
         <div class="slider-group">
           <div class="section-title" data-i18n="opacity">不透明度</div>
           <div class="control-row">
-            <input type="range" id="opacity-slider" data-clickable min="0.1" max="1" step="0.05" value="0.8" class="slider" />
+            <input type="range" id="opacity-slider" data-i18n-aria-label="opacity" data-clickable min="0.1" max="1" step="0.05" value="0.8" class="slider" />
             <span id="opacity-value" class="value-text">80%</span>
           </div>
         </div>
@@ -151,7 +144,7 @@
         <div class="slider-group">
           <div class="section-title" data-i18n="font_scale">字体缩放</div>
           <div class="control-row">
-            <input type="range" id="fontsize-slider" data-clickable min="25" max="100" step="5" value="100" class="slider" />
+            <input type="range" id="fontsize-slider" data-i18n-aria-label="font_scale" data-clickable min="25" max="100" step="5" value="100" class="slider" />
             <span id="fontsize-value" class="value-text">100%</span>
           </div>
         </div>
@@ -164,38 +157,26 @@
       <div class="toggle-group iina-card iina-card-flush">
         <div class="toggle-row">
           <span class="toggle-label" data-i18n="ddp_auto_network">自动加载网络弹幕</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="ddp-auto-network" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="ddp-auto-network" data-i18n-aria-label="ddp_auto_network" />
         </div>
         <div class="toggle-row">
           <span class="toggle-label" data-i18n="canvas_renderer">使用 Canvas 渲染</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="canvas-renderer-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="canvas-renderer-toggle" data-i18n-aria-label="canvas_renderer" />
         </div>
         <div class="toggle-row" id="danmaku-force-simplified-row" style="display:none">
           <span class="toggle-label" data-i18n="danmaku_force_simplified">强制简体中文</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="danmaku-force-simplified-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="danmaku-force-simplified-toggle" data-i18n-aria-label="danmaku_force_simplified" />
         </div>
         <div class="toggle-row" id="danmaku-auto-offset-row" style="display:none">
           <span class="toggle-label" data-i18n="danmaku_auto_offset">自动设置片头偏移</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="danmaku-auto-offset-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="danmaku-auto-offset-toggle" data-i18n-aria-label="danmaku_auto_offset" />
         </div>
       </div>
 
       <div class="iina-card card-stack">
         <div class="control-row">
           <span class="toggle-label" data-i18n="danmaku_font_family">字体</span>
-          <select id="danmaku-font-select" data-clickable>
+          <select id="danmaku-font-select" data-i18n-aria-label="danmaku_font_family" data-clickable>
             <option value="" data-i18n="font_default">默认</option>
             <optgroup label="Japanese" data-i18n-label="font_japanese">
               <option value="gothic">Hiragino Gothic</option>
@@ -221,13 +202,13 @@
         </div>
         <div class="control-row" id="danmaku-font-custom-row" style="display:none">
           <span class="toggle-label" data-i18n="danmaku_font_custom">自定义字体</span>
-          <input type="text" id="danmaku-font-custom" placeholder="'Helvetica Neue', sans-serif" class="font-custom-input" />
+          <input type="text" id="danmaku-font-custom" data-i18n-aria-label="danmaku_font_custom" placeholder="'Helvetica Neue', sans-serif" class="font-custom-input" />
         </div>
 
         <div class="slider-group">
           <div class="section-title" data-i18n="danmaku_font_weight">字重</div>
           <div class="control-row">
-            <input type="range" id="danmaku-font-weight-slider" data-clickable min="100" max="900" step="50" value="500" class="slider" />
+            <input type="range" id="danmaku-font-weight-slider" data-i18n-aria-label="danmaku_font_weight" data-clickable min="100" max="900" step="50" value="500" class="slider" />
             <span id="danmaku-font-weight-value" class="value-text">500</span>
           </div>
         </div>
@@ -235,7 +216,7 @@
         <div class="slider-group">
           <div class="section-title" data-i18n="scroll_speed">滚动速度</div>
           <div class="control-row">
-            <input type="range" id="speed-slider" data-clickable min="25" max="100" step="5" value="100" class="slider" />
+            <input type="range" id="speed-slider" data-i18n-aria-label="scroll_speed" data-clickable min="25" max="100" step="5" value="100" class="slider" />
             <span id="speed-value" class="value-text">100%</span>
           </div>
         </div>
@@ -243,7 +224,7 @@
         <div class="slider-group">
           <div class="section-title" data-i18n="comment_limit">同屏上限</div>
           <div class="control-row">
-            <input type="range" id="comment-limit-slider" data-clickable min="10" max="210" step="10" value="210" class="slider" />
+            <input type="range" id="comment-limit-slider" data-i18n-aria-label="comment_limit" data-clickable min="10" max="210" step="10" value="210" class="slider" />
             <span id="comment-limit-value" class="value-text" data-i18n="unlimited">无限制</span>
           </div>
         </div>
@@ -253,7 +234,7 @@
         <div class="slider-group">
           <div class="section-title" data-i18n="stroke_opacity">描边不透明度</div>
           <div class="control-row">
-            <input type="range" id="stroke-opacity-slider" data-clickable min="0" max="100" step="5" value="100" class="slider" />
+            <input type="range" id="stroke-opacity-slider" data-i18n-aria-label="stroke_opacity" data-clickable min="0" max="100" step="5" value="100" class="slider" />
             <span id="stroke-opacity-value" class="value-text">100%</span>
           </div>
         </div>
@@ -261,7 +242,7 @@
         <div class="slider-group">
           <div class="section-title" data-i18n="stroke_width">描边宽度</div>
           <div class="control-row">
-            <input type="range" id="stroke-width-slider" data-clickable min="0" max="8" step="0.1" value="0" class="slider" />
+            <input type="range" id="stroke-width-slider" data-i18n-aria-label="stroke_width" data-clickable min="0" max="8" step="0.1" value="0" class="slider" />
             <span id="stroke-width-value" class="value-text">0px</span>
           </div>
         </div>
@@ -271,7 +252,7 @@
             <label for="css-text-shadow-blur-slider" data-i18n="css_text_shadow_blur">Shadow blur</label>
           </div>
           <div class="control-row">
-            <input type="range" id="css-text-shadow-blur-slider" data-clickable min="0" max="10" step="0.5" value="2" class="slider" disabled />
+            <input type="range" id="css-text-shadow-blur-slider" data-i18n-aria-label="css_text_shadow_blur" data-clickable min="0" max="10" step="0.5" value="2" class="slider" disabled />
             <span id="css-text-shadow-blur-value" class="value-text">2px</span>
           </div>
         </div>
@@ -280,18 +261,18 @@
 
         <div class="control-row">
           <span class="toggle-label" data-i18n="stroke_color">描边颜色</span>
-          <input type="color" id="stroke-color" value="#000000" class="color-well" />
+          <input type="color" id="stroke-color" data-i18n-aria-label="stroke_color" value="#000000" class="color-well" />
         </div>
         <div class="control-row">
           <span class="toggle-label" data-i18n="stroke_inversion">反色</span>
-          <input type="color" id="stroke-inversion-color" value="#ffffff" class="color-well" />
+          <input type="color" id="stroke-inversion-color" data-i18n-aria-label="stroke_inversion" value="#ffffff" class="color-well" />
         </div>
       </div>
 
       <div class="iina-card card-stack">
         <div class="control-row">
           <span class="toggle-label" data-i18n="danmaku_offset">弹幕偏移 (秒)</span>
-          <input type="number" id="danmaku-offset-input" value="0" min="-30" max="30" step="0.5" class="offset-input" />
+          <input type="number" id="danmaku-offset-input" data-i18n-aria-label="danmaku_offset" value="0" min="-30" max="30" step="0.5" class="offset-input" />
         </div>
         <div id="duration-mismatch-hint" class="dandanplay-error" style="display:none"></div>
       </div>
@@ -306,10 +287,7 @@
             <span class="toggle-label" data-i18n="filter_title">弹幕列表</span>
             <span id="danmaku-browser-total" class="browser-total"></span>
           </div>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="danmaku-browser-vis-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="danmaku-browser-vis-toggle" data-i18n-aria-label="filter_title" />
         </div>
         <div class="danmaku-browser-list-wrap">
           <div id="danmaku-browser-list-all" class="danmaku-browser-list" data-clickable>
@@ -323,37 +301,25 @@
       <div class="toggle-group iina-card iina-card-flush">
         <div class="toggle-row">
           <span class="toggle-label" data-i18n="blocklist_title">屏蔽词</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="danmaku-blocklist-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="danmaku-blocklist-toggle" data-i18n-aria-label="blocklist_title" />
         </div>
         <div id="danmaku-blocklist-panel" style="display:none">
           <div id="danmaku-blocklist-list" class="danmaku-blocklist-list"></div>
         </div>
         <div class="toggle-row">
           <span class="toggle-label" data-i18n="block_top">屏蔽顶部弹幕</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="danmaku-block-top-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="danmaku-block-top-toggle" data-i18n-aria-label="block_top" />
         </div>
         <div class="toggle-row">
           <span class="toggle-label" data-i18n="block_bottom">屏蔽底部弹幕</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="danmaku-block-bottom-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="danmaku-block-bottom-toggle" data-i18n-aria-label="block_bottom" />
         </div>
       </div>
 
       <div class="toggle-group iina-card iina-card-flush">
         <div class="toggle-row">
           <span class="toggle-label" data-i18n="dedupe_title">弹幕去重</span>
-          <label class="switch" data-clickable>
-            <input type="checkbox" id="danmaku-dedupe-toggle" />
-            <span class="switch-slider"></span>
-          </label>
+          <input type="checkbox" role="switch" class="switch" id="danmaku-dedupe-toggle" data-i18n-aria-label="dedupe_title" />
         </div>
         <div class="control-row dedupe-row" id="danmaku-dedupe-row" style="display:none">
           <span class="toggle-label" data-i18n="dedupe_window">去重区间</span>
@@ -370,7 +336,7 @@
     </div>
 
   </div>
-  <script src="index.js?v=73"></script>
+  <script src="index.js?v=74"></script>
 </body>
 
 </html>

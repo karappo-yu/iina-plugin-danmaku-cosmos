@@ -30,13 +30,12 @@ test('overlay loads the pinned engine before its consumer', () => {
 
 test('main-process translations include matching keys and placeholders in all three languages', () => {
   const dictionary = vm.runInNewContext(read('plugin-i18n.js') + '\nPLUGIN_I18N;', {module: {}});
-  const keys = Object.keys(dictionary.en).sort();
   const placeholders = value => Array.from(value.matchAll(/\{\w+\}/g), match => match[0]).sort();
-  for (const lang of ['en', 'ja', 'zh']) {
-    assert.deepEqual(Object.keys(dictionary[lang]).sort(), keys, lang);
-    for (const key of keys) {
-      assert.ok(dictionary[lang][key].trim(), `${lang}.${key}`);
-      assert.deepEqual(placeholders(dictionary[lang][key]), placeholders(dictionary.en[key]), `${lang}.${key}`);
+  for (const [key, row] of Object.entries(dictionary)) {
+    assert.equal(row.length, 3, key);
+    for (const value of row) {
+      assert.ok(value.trim(), key);
+      assert.deepEqual(placeholders(value), placeholders(row[0]), key);
     }
   }
 });

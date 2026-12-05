@@ -20,6 +20,10 @@ import WebKit
     window.title = "Danmaku animation retention regression"
     window.contentView = web
     window.orderFrontRegardless()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+      print("FAIL: WKWebView did not finish the animation regression within 45 seconds")
+      exit(1)
+    }
     let testRun = UUID().uuidString
     let engine = root.appendingPathComponent("overlay/lib/niconicomments.min.js").absoluteString + "?native-test=" + testRun
     let overlay = root.appendingPathComponent("overlay/main.js").absoluteString + "?native-test=" + testRun

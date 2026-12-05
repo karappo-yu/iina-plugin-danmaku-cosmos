@@ -1,9 +1,10 @@
 function onPluginMessage(name, callback) {
   iina.onMessage(name, function (data) {
     if (data && typeof data.__encoded === 'string') {
-      data = JSON.parse(decodeURIComponent(data.__encoded));
+      try { data = JSON.parse(decodeURIComponent(data.__encoded)); }
+      catch (_) { return; }
     }
-    callback(data);
+    if (data && typeof data === 'object' && !Array.isArray(data)) callback(data);
   });
 }
 
@@ -15,32 +16,16 @@ var danmakuAutoOffsetToggle = document.getElementById("danmaku-auto-offset-toggl
 let danmakuAutoOffsetRow = document.getElementById("danmaku-auto-offset-row");
 let blockTopToggle = document.getElementById("danmaku-block-top-toggle");
 let blockBottomToggle = document.getElementById("danmaku-block-bottom-toggle");
-var opacitySlider = document.getElementById("opacity-slider");
-var opacityValue = document.getElementById("opacity-value");
-var fontsizeSlider = document.getElementById("fontsize-slider");
-var fontsizeValue = document.getElementById("fontsize-value");
-var strokeOpacitySlider = document.getElementById("stroke-opacity-slider");
-var strokeOpacityValue = document.getElementById("stroke-opacity-value");
-var strokeWidthSlider = document.getElementById("stroke-width-slider");
-var strokeWidthValue = document.getElementById("stroke-width-value");
 let cssTextShadowControl = document.getElementById("css-text-shadow-control");
-let cssTextShadowBlurSlider = document.getElementById("css-text-shadow-blur-slider");
-let cssTextShadowBlurValue = document.getElementById("css-text-shadow-blur-value");
 var strokeColorInput = document.getElementById("stroke-color");
 var strokeInversionInput = document.getElementById("stroke-inversion-color");
-var commentLimitSlider = document.getElementById("comment-limit-slider");
-var commentLimitValue = document.getElementById("comment-limit-value");
 // The rightmost stop means unlimited; keep this in sync with index.html's max.
 let COMMENT_LIMIT_SLIDER_UNLIMITED = 210;
-var speedSlider = document.getElementById("speed-slider");
-var speedValue = document.getElementById("speed-value");
 var offsetInput = document.getElementById("danmaku-offset-input");
 var durationMismatchHint = document.getElementById("duration-mismatch-hint");
 var fontSelect = document.getElementById("danmaku-font-select");
 var fontCustomRow = document.getElementById("danmaku-font-custom-row");
 var fontCustomInput = document.getElementById("danmaku-font-custom");
-var fontWeightSlider = document.getElementById("danmaku-font-weight-slider");
-var fontWeightValue = document.getElementById("danmaku-font-weight-value");
 var stylePresetSegmented = document.getElementById("style-preset-segmented");
 var filterSection = document.getElementById("danmaku-filter-section");
 let filterDateStart = document.getElementById("danmaku-filter-date-start");
@@ -64,7 +49,6 @@ var tabButtons = document.querySelectorAll(".tabbar .tab");
 var fileAddBtn = document.getElementById("danmaku-file-add-btn");
 
 var ddpError = document.getElementById("dandanplay-error");
-var ddpMatches = document.getElementById("dandanplay-matches");
 var ddpMatchesList = document.getElementById("dandanplay-matches-list");
 var ddpSearchBtn = document.getElementById("dandanplay-search-btn");
 var ddpSearchPanel = document.getElementById("dandanplay-search-panel");
@@ -86,9 +70,7 @@ var ddpState = {
   autoNetwork: false
 };
 
-var settingsSections = [
-  document.getElementById('danmaku-basic-sliders-card') || opacitySlider.closest('.section')
-];
+const basicSliders = document.getElementById('danmaku-basic-sliders-card');
 
 var state = {
   dateInfo: {firstDay: null, lastDay: null, dayCounts: [], undatedCount: 0},
@@ -99,290 +81,111 @@ var fileListState = {
   xmlFiles: [],
   jsonFiles: [],
   selectedPaths: [],
-  errorPaths: {}
+  errorPaths: Object.create(null)
 };
 
-function createFileItem(fileInfo, isChecked) {
-  var item = document.createElement('div');
-  item.className = 'danmaku-file-item' + (isChecked ? ' selected' : '');
-
-  item.addEventListener('click', function () {
-    iina.postMessage("select-danmaku-file", { path: fileInfo.path });
-  });
-
-  var selector = document.createElement('div');
-  selector.className = 'danmaku-file-selector';
-  var dot = document.createElement('div');
-  dot.className = isChecked ? 'danmaku-file-dot' : 'danmaku-file-empty-dot';
-  selector.appendChild(dot);
-  item.appendChild(selector);
-
-  var name = document.createElement('span');
-  name.className = 'danmaku-file-item-name';
-  name.textContent = fileInfo.filename;
-  name.title = fileInfo.relativePath || fileInfo.filename;
-  item.appendChild(name);
-
-  if (fileInfo.type) {
-    var tag = document.createElement('span');
-    tag.className = 'danmaku-file-type-tag';
-    tag.textContent = fileInfo.type;
-    item.appendChild(tag);
-  }
-
-  if (fileListState.errorPaths[fileInfo.path]) {
-    var errorEl = document.createElement('div');
-    errorEl.className = 'danmaku-file-item-error';
-    errorEl.textContent = fileListState.errorPaths[fileInfo.path];
-    item.appendChild(errorEl);
-  }
-
-  return item;
-}
-
-function createFileGroup(files, selectedPaths) {
-  if (files.length === 0) return null;
-  var group = document.createElement('div');
-  group.className = 'danmaku-file-group';
-  for (var i = 0; i < files.length; i++) {
-    var isChecked = selectedPaths.indexOf(files[i].path) !== -1;
-    group.appendChild(createFileItem(files[i], isChecked));
-  }
-  return group;
-}
-
 function renderFileList() {
-  var container = document.getElementById('danmaku-file-list-container');
-  if (!container) return;
+  const container = document.getElementById('danmaku-file-list-container');
   container.innerHTML = '';
-  var allFiles = fileListState.xmlFiles.concat(fileListState.jsonFiles);
-  allFiles.sort(function (a, b) { return String(a.filename).localeCompare(String(b.filename)); });
-  var group = createFileGroup(allFiles, fileListState.selectedPaths);
-  if (group) {
-    container.appendChild(group);
-  } else {
-    var emptyGroup = document.createElement('div');
-    emptyGroup.className = 'danmaku-file-group';
-    var emptyRow = document.createElement('div');
-    emptyRow.className = 'danmaku-file-item danmaku-file-empty-row';
-    var emptyText = document.createElement('span');
-    emptyText.className = 'danmaku-file-item-name';
-    emptyText.textContent = t('filter_empty');
-    emptyRow.appendChild(emptyText);
-    emptyGroup.appendChild(emptyRow);
-    container.appendChild(emptyGroup);
+  const group = appendElement(container, 'div', 'danmaku-file-group');
+  const files = fileListState.xmlFiles.concat(fileListState.jsonFiles)
+    .sort((a, b) => a.filename.localeCompare(b.filename));
+  if (!files.length) {
+    const empty = appendElement(group, 'div', 'danmaku-file-item danmaku-file-empty-row');
+    appendElement(empty, 'span', 'danmaku-file-item-name', t('filter_empty'));
+  }
+  for (const {path, filename, relativePath, type} of files) {
+    const selected = fileListState.selectedPaths.includes(path);
+    const item = appendElement(group, 'div', 'danmaku-file-item' + (selected ? ' selected' : ''));
+    const selector = appendElement(item, 'div', 'danmaku-file-selector');
+    if (selected) appendElement(selector, 'div', 'danmaku-file-dot');
+    appendElement(item, 'span', 'danmaku-file-item-name', filename).title = relativePath || filename;
+    if (type) appendElement(item, 'span', 'danmaku-file-type-tag', type);
+    const error = fileListState.errorPaths[path];
+    if (error) appendElement(item, 'div', 'danmaku-file-item-error', error);
+    item.addEventListener('click', () => iina.postMessage('select-danmaku-file', {path}));
   }
 }
 
 function updateEnabledUI() {
   if (state.enabled === undefined) return;
-  var hasFiles = fileListState.xmlFiles.length > 0 || fileListState.jsonFiles.length > 0;
-  var show = state.enabled && (state.danmakuLoaded || hasFiles);
-  settingsSections.forEach(function(sec) {
-    if (sec) sec.style.display = show ? '' : 'none';
-  });
-  updateFilterUI();
+  const hasFiles = fileListState.xmlFiles.length > 0 || fileListState.jsonFiles.length > 0;
+  basicSliders.style.display = state.enabled && (state.danmakuLoaded || hasFiles) ? '' : 'none';
 }
 
-var i18n = {
-  en: {
-    font_default: "Default",
-    font_custom: "Custom\u2026",
-    font_japanese: "Japanese",
-    font_chinese: "Chinese",
-    font_generic: "Generic",
-    filter_empty: "No danmaku loaded",
-    render_error: "Unable to display results",
-    click_retry: "Click to retry",
-    episode_number: "Episode {n}",
-    danmaku_visible: "Danmaku On",
-    opacity: "Danmaku Opacity",
-    font_scale: "Font Scale",
-    danmaku_filter: "Date Slice",
-    date_filter_start: "Start date",
-    date_filter_end: "End date",
-    density_filter: "Danmaku Density",
-
-    tab_basic: "Basic",
-    tab_advanced: "Advanced",
-    style_preset: "Style Preset",
-    style_balanced: "Balanced",
-    danmaku_offset: "Danmaku Offset (s)",
-    duration_diff_label: "Duration diff:",
-    duration_diff_longer: "video is {diff}s longer than danmaku source",
-    duration_diff_shorter: "video is {diff}s shorter than danmaku source",
-    danmaku_font_family: "Font Family",
-    danmaku_font_custom: "Custom Font",
-    danmaku_font_weight: "Weight",
-    comment_limit: "Max on Screen",
-    stroke_color: "Stroke / Shadow Color",
-    stroke_inversion: "Invert Color",
-    stroke_opacity: "Stroke / Shadow Opacity",
-    stroke_width: "Width",
-    css_text_shadow_blur: "Shadow blur",
-    scroll_speed: "Scroll Speed",
-    file_add: "Add Local",
-    unlimited: "Unlimited",
-    dandanplay_search_placeholder: "Anime title...",
-    dandanplay_search: "Search",
-    dandanplay_search_go: "Go",
-    dandanplay_match: "Network Match",
-    ddp_auto_network: "Auto-load network danmaku",
-    canvas_renderer: "Use Canvas renderer",
-    danmaku_force_simplified: "Force Simplified Chinese",
-    danmaku_auto_offset: "Auto set intro offset",
-    search_results: "Search Results",
-    click_load_episodes: "Click to load episodes",
-    loading_episodes: "Loading episodes...",
-    episodes_count: "{n} episodes",
-    match_type_hash: "(hash)",
-    match_type_filename: "(filename match)",
-    match_type_filename_title: "Hash match failed; showing filename-related matches",
-    tab_filter: "Filter",
-    filter_title: "Danmaku List",
-    filter_back_live: "Back to Live",
-    blocklist_title: "Block Words",
-    blocklist_add: "Add",
-    blocklist_placeholder: "word or /regex/...",
-    blocklist_remove: "Remove",
-    block_top: "Block Top Danmaku",
-    block_bottom: "Block Bottom Danmaku",
-    dedupe_title: "Deduplicate",
-    dedupe_window: "Window (sec)",
-    blocklist_invalid: "Invalid or potentially slow regex; matched as plain text"
-  },
-  ja: {
-    font_default: "\u65e2\u5b9a",
-    font_custom: "\u30ab\u30b9\u30bf\u30e0\u2026",
-    font_japanese: "\u65e5\u672c\u8a9e",
-    font_chinese: "\u4e2d\u56fd\u8a9e",
-    font_generic: "\u6c4e\u7528",
-    filter_empty: "\u30b3\u30e1\u30f3\u30c8\u672a\u8aad\u307f\u8fbc\u307f",
-    render_error: "\u7d50\u679c\u3092\u8868\u793a\u3067\u304d\u307e\u305b\u3093",
-    click_retry: "\u30af\u30ea\u30c3\u30af\u3057\u3066\u518d\u8a66\u884c",
-    episode_number: "\u7b2c{n}\u8a71",
-    danmaku_visible: "\u30b3\u30e1\u30f3\u30c8\u8868\u793a",
-    opacity: "\u30b3\u30e1\u30f3\u30c8\u900f\u660e\u5ea6",
-    font_scale: "\u30d5\u30a9\u30f3\u30c8\u500d\u7387",
-    danmaku_filter: "\u65e5\u4ed8\u30b9\u30e9\u30a4\u30b9",
-    date_filter_start: "\u958b\u59cb\u65e5",
-    date_filter_end: "\u7d42\u4e86\u65e5",
-    density_filter: "\u30b3\u30e1\u30f3\u30c8\u5bc6\u5ea6",
-
-    tab_basic: "\u57fa\u672c",
-    tab_advanced: "\u8a73\u7d30",
-    style_preset: "\u30b9\u30bf\u30a4\u30eb\u30d7\u30ea\u30bb\u30c3\u30c8",
-    style_balanced: "\u30d0\u30e9\u30f3\u30b9",
-    danmaku_offset: "\u30b3\u30e1\u30f3\u30c8\u6642\u9593\u30aa\u30d5\u30bb\u30c3\u30c8 (\u79d2)",
-    duration_diff_label: "\u6642\u9593\u5dee:",
-    duration_diff_longer: "\u52d5\u753b\u304c\u30b3\u30e1\u30f3\u30c8\u30bd\u30fc\u30b9\u3088\u308a {diff}\u79d2\u9577\u3044",
-    duration_diff_shorter: "\u52d5\u753b\u304c\u30b3\u30e1\u30f3\u30c8\u30bd\u30fc\u30b9\u3088\u308a {diff}\u79d2\u77ed\u3044",
-    danmaku_font_family: "\u30d5\u30a9\u30f3\u30c8",
-    danmaku_font_custom: "\u30ab\u30b9\u30bf\u30e0\u30d5\u30a9\u30f3\u30c8",
-    danmaku_font_weight: "\u592a\u3055",
-    comment_limit: "\u540c\u6642\u8868\u793a\u4e0a\u9650",
-    stroke_color: "\u7e01\u53d6\u308a\u30fb\u5f71\u306e\u8272",
-    stroke_inversion: "\u9006\u7e01\u53d6\u308a\u8272",
-    stroke_opacity: "\u7e01\u53d6\u308a\u30fb\u5f71\u306e\u4e0d\u900f\u660e\u5ea6",
-    stroke_width: "\u7e01\u53d6\u308a\u306e\u592a\u3055",
-    css_text_shadow_blur: "\u5f71\u306e\u307c\u304b\u3057",
-    scroll_speed: "\u30b9\u30af\u30ed\u30fc\u30eb\u901f\u5ea6",
-    file_add: "\u30ed\u30fc\u30ab\u30eb\u8ffd\u52a0",
-    unlimited: "\u7121\u5236\u9650",
-    dandanplay_search_placeholder: "\u30a2\u30cb\u30e1\u30bf\u30a4\u30c8\u30eb...",
-    dandanplay_search: "\u691c\u7d22",
-    dandanplay_search_go: "Go",
-    dandanplay_match: "\u30cd\u30c3\u30c8\u30de\u30c3\u30c1",
-    ddp_auto_network: "\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u30b3\u30e1\u30f3\u30c8\u3092\u81ea\u52d5\u8aad\u307f\u8fbc\u307f",
-    canvas_renderer: "Canvas \u63cf\u753b\u3092\u4f7f\u7528",
-    danmaku_force_simplified: "\u7c21\u4f53\u5b57\u306b\u5f37\u5236\u5909\u63db",
-    danmaku_auto_offset: "\u30aa\u30d5\u30bb\u30c3\u30c8\u81ea\u52d5\u8a2d\u5b9a",
-    search_results: "\u691c\u7d22\u7d50\u679c",
-    click_load_episodes: "\u30af\u30ea\u30c3\u30af\u3057\u3066\u8a71\u6570\u3092\u8868\u793a",
-    loading_episodes: "\u8a71\u6570\u3092\u8aad\u307f\u8fbc\u307f\u4e2d...",
-    episodes_count: "{n}\u8a71",
-    match_type_hash: "\uff08hash\uff09",
-    match_type_filename: "\uff08\u30d5\u30a1\u30a4\u30eb\u540d\u4e00\u81f4\uff09",
-    match_type_filename_title: "hash \u30de\u30c3\u30c1\u5931\u6557\u3001\u30d5\u30a1\u30a4\u30eb\u540d\u95a2\u9023\u30ea\u30b9\u30c8\u3092\u8868\u793a",
-    tab_filter: "\u30d5\u30a3\u30eb\u30bf\u30fc",
-    filter_title: "\u30b3\u30e1\u30f3\u30c8\u4e00\u89a7",
-    filter_back_live: "\u6700\u65b0\u3078",
-    blocklist_title: "\u30d6\u30ed\u30c3\u30af\u8a9e",
-    blocklist_add: "\u8ffd\u52a0",
-    blocklist_placeholder: "\u5358\u8a9e\u307e\u305f\u306f /\u6b63\u898f\u8868\u73fe/...",
-    blocklist_remove: "\u524a\u9664",
-    block_top: "\u4e0a\u90e8\u30b3\u30e1\u30f3\u30c8\u3092\u30d6\u30ed\u30c3\u30af",
-    block_bottom: "\u4e0b\u90e8\u30b3\u30e1\u30f3\u30c8\u3092\u30d6\u30ed\u30c3\u30af",
-    dedupe_title: "\u91cd\u8907\u30b3\u30e1\u30f3\u30c8\u5408\u4f75",
-    dedupe_window: "\u5408\u4f75\u7bc4\u56f2 (\u79d2)",
-    blocklist_invalid: "\u7121\u52b9\u307e\u305f\u306f\u51e6\u7406\u304c\u91cd\u3044\u6b63\u898f\u8868\u73fe\u306e\u305f\u3081\u3001\u901a\u5e38\u306e\u6587\u5b57\u5217\u3068\u3057\u3066\u7167\u5408\u3057\u307e\u3059"
-  },
-  zh: {
-    font_default: "\u9ed8\u8ba4",
-    font_custom: "\u81ea\u5b9a\u4e49\u2026",
-    font_japanese: "\u65e5\u6587",
-    font_chinese: "\u4e2d\u6587",
-    font_generic: "\u901a\u7528",
-    filter_empty: "\u672a\u52a0\u8f7d\u5f39\u5e55",
-    render_error: "\u65e0\u6cd5\u663e\u793a\u7ed3\u679c",
-    click_retry: "\u70b9\u51fb\u91cd\u8bd5",
-    episode_number: "\u7b2c {n} \u96c6",
-    danmaku_visible: "\u5f39\u5e55\u663e\u793a",
-    opacity: "\u5f39\u5e55\u900f\u660e\u5ea6",
-    font_scale: "\u5b57\u4f53\u7f29\u653e",
-    danmaku_filter: "\u65e5\u671f\u5207\u7247",
-    date_filter_start: "\u5f00\u59cb\u65e5\u671f",
-    date_filter_end: "\u7ed3\u675f\u65e5\u671f",
-    density_filter: "\u5f39\u5e55\u5bc6\u5ea6",
-
-    tab_basic: "\u57fa\u7840",
-    tab_advanced: "\u9ad8\u7ea7",
-    style_preset: "\u98ce\u683c\u9884\u8bbe",
-    style_balanced: "\u5e73\u8861",
-    danmaku_offset: "\u5f39\u5e55\u65f6\u95f4\u504f\u79fb (\u79d2)",
-    duration_diff_label: "\u5f53\u524d\u5dee\u503c:",
-    duration_diff_longer: "\u89c6\u9891\u6bd4\u5f39\u5e55\u6e90\u957f {diff} \u79d2",
-    duration_diff_shorter: "\u89c6\u9891\u6bd4\u5f39\u5e55\u6e90\u77ed {diff} \u79d2",
-    danmaku_font_family: "\u5b57\u4f53",
-    danmaku_font_custom: "\u81ea\u5b9a\u4e49\u5b57\u4f53",
-    danmaku_font_weight: "\u7c97\u7ec6",
-    comment_limit: "\u540c\u5c4f\u4e0a\u9650",
-    stroke_color: "\u63cf\u8fb9 / \u9634\u5f71\u989c\u8272",
-    stroke_inversion: "\u53cd\u8272\u63cf\u8fb9",
-    stroke_opacity: "\u63cf\u8fb9 / \u9634\u5f71\u4e0d\u900f\u660e\u5ea6",
-    stroke_width: "\u63cf\u8fb9\u7c97\u7ec6",
-    css_text_shadow_blur: "\u9634\u5f71\u6a21\u7cca",
-    scroll_speed: "\u6eda\u52a8\u901f\u5ea6",
-    file_add: "\u672c\u5730\u6dfb\u52a0",
-    unlimited: "\u65e0\u9650\u5236",
-    dandanplay_search_placeholder: "\u52a8\u753b\u6807\u9898...",
-    dandanplay_search: "\u624b\u52a8\u641c\u7d22",
-    dandanplay_search_go: "\u641c\u7d22",
-    dandanplay_match: "\u7f51\u7edc\u5339\u914d",
-    ddp_auto_network: "\u81ea\u52a8\u52a0\u8f7d\u7f51\u7edc\u5f39\u5e55",
-    canvas_renderer: "\u4f7f\u7528 Canvas \u6e32\u67d3",
-    danmaku_force_simplified: "\u5f3a\u5236\u8f6c\u6362\u7b80\u4f53", 
-    danmaku_auto_offset: "\u81ea\u52a8\u8bbe\u7f6e\u7247\u5934\u504f\u79fb", 
-    search_results: "\u641c\u7d22\u7ed3\u679c",
-    click_load_episodes: "\u70b9\u51fb\u52a0\u8f7d\u96c6\u6570\u5217\u8868",
-    loading_episodes: "\u6b63\u5728\u52a0\u8f7d\u96c6\u6570...",
-    episodes_count: "{n} \u96c6",
-    match_type_hash: "\uff08hash\uff09",
-    match_type_filename: "\uff08\u6587\u4ef6\u540d\u5173\u8054\uff09",
-    match_type_filename_title: "hash \u672a\u5339\u914d\u5230\u7f51\u7edc\u5f39\u5e55\uff0c\u663e\u793a\u6587\u4ef6\u540d\u5173\u8054\u5217\u8868",
-    tab_filter: "\u8fc7\u6ee4",
-    filter_title: "\u5f39\u5e55\u5217\u8868",
-    filter_back_live: "\u56de\u5230\u5b9e\u65f6",
-    blocklist_title: "\u5c4f\u853d\u8bcd",
-    blocklist_add: "\u6dfb\u52a0",
-    blocklist_placeholder: "\u5c4f\u853d\u8bcd\u6216 /\u6b63\u5219/...",
-    blocklist_remove: "\u5220\u9664",
-    block_top: "\u5c4f\u853d\u9876\u90e8\u5f39\u5e55",
-    block_bottom: "\u5c4f\u853d\u5e95\u90e8\u5f39\u5e55",
-    dedupe_title: "\u5f39\u5e55\u53bb\u91cd",
-    dedupe_window: "\u53bb\u91cd\u533a\u95f4 (\u79d2)",
-    blocklist_invalid: "\u6b63\u5219\u65e0\u6548\u6216\u53ef\u80fd\u5bfc\u81f4\u5361\u987f\uff0c\u5df2\u6309\u666e\u901a\u6587\u5b57\u5339\u914d"
-  }
+const locales = ["en","ja","zh"];
+// Each row follows locale order: English, Japanese, Simplified Chinese.
+const i18n = {
+  font_default: ["Default", "既定", "默认"],
+  font_custom: ["Custom…", "カスタム…", "自定义…"],
+  font_japanese: ["Japanese", "日本語", "日文"],
+  font_chinese: ["Chinese", "中国語", "中文"],
+  font_generic: ["Generic", "汎用", "通用"],
+  filter_empty: ["No danmaku loaded", "コメント未読み込み", "未加载弹幕"],
+  click_retry: ["Click to retry", "クリックして再試行", "点击重试"],
+  episode_number: ["Episode {n}", "第{n}話", "第 {n} 集"],
+  danmaku_visible: ["Danmaku On", "コメント表示", "弹幕显示"],
+  opacity: ["Danmaku Opacity", "コメント透明度", "弹幕透明度"],
+  font_scale: ["Font Scale", "フォント倍率", "字体缩放"],
+  danmaku_filter: ["Date Slice", "日付スライス", "日期切片"],
+  date_filter_start: ["Start date", "開始日", "开始日期"],
+  date_filter_end: ["End date", "終了日", "结束日期"],
+  density_filter: ["Danmaku Density", "コメント密度", "弹幕密度"],
+  tab_basic: ["Basic", "基本", "基础"],
+  tab_advanced: ["Advanced", "詳細", "高级"],
+  style_preset: ["Style Preset", "スタイルプリセット", "风格预设"],
+  style_balanced: ["Balanced", "バランス", "平衡"],
+  danmaku_offset: ["Danmaku Offset (s)", "コメント時間オフセット (秒)", "弹幕时间偏移 (秒)"],
+  duration_diff_label: ["Duration diff:", "時間差:", "当前差值:"],
+  duration_diff_longer: ["video is {diff}s longer than danmaku source", "動画がコメントソースより {diff}秒長い", "视频比弹幕源长 {diff} 秒"],
+  duration_diff_shorter: ["video is {diff}s shorter than danmaku source", "動画がコメントソースより {diff}秒短い", "视频比弹幕源短 {diff} 秒"],
+  danmaku_font_family: ["Font Family", "フォント", "字体"],
+  danmaku_font_custom: ["Custom Font", "カスタムフォント", "自定义字体"],
+  danmaku_font_weight: ["Weight", "太さ", "粗细"],
+  comment_limit: ["Max on Screen", "同時表示上限", "同屏上限"],
+  stroke_color: ["Stroke / Shadow Color", "縁取り・影の色", "描边 / 阴影颜色"],
+  stroke_inversion: ["Invert Color", "逆縁取り色", "反色描边"],
+  stroke_opacity: ["Stroke / Shadow Opacity", "縁取り・影の不透明度", "描边 / 阴影不透明度"],
+  stroke_width: ["Width", "縁取りの太さ", "描边粗细"],
+  css_text_shadow_blur: ["Shadow blur", "影のぼかし", "阴影模糊"],
+  scroll_speed: ["Scroll Speed", "スクロール速度", "滚动速度"],
+  file_add: ["Add Local", "ローカル追加", "本地添加"],
+  unlimited: ["Unlimited", "無制限", "无限制"],
+  dandanplay_search_placeholder: ["Anime title...", "アニメタイトル...", "动画标题..."],
+  dandanplay_search: ["Search", "検索", "手动搜索"],
+  dandanplay_search_go: ["Go", "Go", "搜索"],
+  dandanplay_match: ["Network Match", "ネットマッチ", "网络匹配"],
+  ddp_auto_network: ["Auto-load network danmaku", "ネットワークコメントを自動読み込み", "自动加载网络弹幕"],
+  canvas_renderer: ["Use Canvas renderer", "Canvas 描画を使用", "使用 Canvas 渲染"],
+  danmaku_force_simplified: ["Force Simplified Chinese", "簡体字に強制変換", "强制转换简体"],
+  danmaku_auto_offset: ["Auto set intro offset", "オフセット自動設定", "自动设置片头偏移"],
+  search_results: ["Search Results", "検索結果", "搜索结果"],
+  click_load_episodes: ["Click to load episodes", "クリックして話数を表示", "点击加载集数列表"],
+  loading_episodes: ["Loading episodes...", "話数を読み込み中...", "正在加载集数..."],
+  episodes_count: ["{n} episodes", "{n}話", "{n} 集"],
+  match_type_hash: ["(hash)", "（hash）", "（hash）"],
+  match_type_filename: ["(filename match)", "（ファイル名一致）", "（文件名关联）"],
+  match_type_filename_title: [
+    "Hash match failed; showing filename-related matches",
+    "hash マッチ失敗、ファイル名関連リストを表示",
+    "hash 未匹配到网络弹幕，显示文件名关联列表",
+  ],
+  tab_filter: ["Filter", "フィルター", "过滤"],
+  filter_title: ["Danmaku List", "コメント一覧", "弹幕列表"],
+  filter_back_live: ["Back to Live", "最新へ", "回到实时"],
+  blocklist_title: ["Block Words", "ブロック語", "屏蔽词"],
+  blocklist_add: ["Add", "追加", "添加"],
+  blocklist_placeholder: ["word or /regex/...", "単語または /正規表現/...", "屏蔽词或 /正则/..."],
+  blocklist_remove: ["Remove", "削除", "删除"],
+  block_top: ["Block Top Danmaku", "上部コメントをブロック", "屏蔽顶部弹幕"],
+  block_bottom: ["Block Bottom Danmaku", "下部コメントをブロック", "屏蔽底部弹幕"],
+  dedupe_title: ["Deduplicate", "重複コメント合併", "弹幕去重"],
+  dedupe_window: ["Window (sec)", "合併範囲 (秒)", "去重区间 (秒)"],
+  blocklist_invalid: [
+    "Invalid or potentially slow regex; matched as plain text",
+    "無効または処理が重い正規表現のため、通常の文字列として照合します",
+    "正则无效或可能导致卡顿，已按普通文字匹配",
+  ],
 };
 
 function getBrowserLang() {
@@ -397,28 +200,19 @@ function getBrowserLang() {
 var uiLang = getBrowserLang();
 
 function t(key) {
-  var dict = i18n[uiLang] || i18n.en;
-  return dict[key] || i18n.en[key] || key;
+  return i18n[key]?.[locales.indexOf(uiLang)] ?? key;
 }
 
 function applyI18n() {
-  var lang = uiLang;
-  var dict = i18n[lang] || i18n.en;
-  document.querySelectorAll("[data-i18n]").forEach(function(el) {
-    var key = el.getAttribute("data-i18n");
-    if (dict[key]) el.textContent = dict[key];
-  });
-  document.documentElement.lang = lang;
-  document.querySelectorAll("[data-i18n-aria-label]").forEach(function (el) {
-    el.setAttribute('aria-label', t(el.getAttribute('data-i18n-aria-label')));
-  });
-  document.querySelectorAll("[data-i18n-label]").forEach(function (el) {
-    el.label = t(el.getAttribute("data-i18n-label"));
-  });
-  document.querySelectorAll("[data-i18n-placeholder]").forEach(function(el) {
-    var key = el.getAttribute("data-i18n-placeholder");
-    if (dict[key]) el.placeholder = dict[key];
-  });
+  document.documentElement.lang = uiLang;
+  for (const [attribute, apply] of [
+    ['data-i18n', (el, text) => { el.textContent = text; }],
+    ['data-i18n-aria-label', (el, text) => el.setAttribute('aria-label', text)],
+    ['data-i18n-label', (el, text) => { el.label = text; }],
+    ['data-i18n-placeholder', (el, text) => { el.placeholder = text; }],
+  ]) {
+    for (const el of document.querySelectorAll('[' + attribute + ']')) apply(el, t(el.getAttribute(attribute)));
+  }
 }
 
 function updateOffsetUI() {
@@ -466,40 +260,77 @@ function fontFamilyToPresetKey(family) {
   return "custom";
 }
 
-// macOS WebKit may keep a range focused after a button click. Only an
-// active pointer drag owns the preview; focus alone must not block state echoes.
+// Element blur can happen during a WebKit range drag. Use gesture events
+// to release the preview, including releases outside the control.
+let activeRange = null;
+const endRangeDrag = () => { activeRange = null; };
+for (const name of ['pointerup', 'pointercancel', 'mouseup']) document.addEventListener(name, endRangeDrag, true);
+window.addEventListener('blur', endRangeDrag);
+
 function trackSliderDrag(slider) {
-  let drag = {active: false};
-  if (!slider) return drag;
-  function begin(event) {
-    if (event.button !== undefined && event.button !== 0) return;
-    drag.active = true;
-  }
-  function end() { drag.active = false; }
+  const begin = event => {
+    if (event.button === undefined || event.button === 0) activeRange = slider;
+  };
+  const end = () => {
+    if (activeRange === slider) endRangeDrag();
+  };
   slider.addEventListener('pointerdown', begin);
   slider.addEventListener('mousedown', begin);
-  // Register change before the submit handler so even a synchronous echo is
-  // accepted. Do not reset the value here: pointerup may precede change.
+  // End before submitting so a synchronous state echo can update the value.
   slider.addEventListener('change', end);
-  // WebKit can blur the input as a native range drag starts. Window blur,
-  // pointer cancellation and release end the gesture; element blur does not.
   slider.addEventListener('lostpointercapture', end);
-  document.addEventListener('pointerup', end, true);
-  document.addEventListener('pointercancel', end, true);
-  document.addEventListener('mouseup', end, true);
-  if (typeof window.addEventListener === 'function') window.addEventListener('blur', end);
-  return drag;
+  return {get active() { return activeRange === slider; }};
 }
 
-const opacitySliderDrag = trackSliderDrag(opacitySlider);
-const fontsizeSliderDrag = trackSliderDrag(fontsizeSlider);
-const strokeOpacitySliderDrag = trackSliderDrag(strokeOpacitySlider);
-const strokeWidthSliderDrag = trackSliderDrag(strokeWidthSlider);
-const speedSliderDrag = trackSliderDrag(speedSlider);
-const fontWeightSliderDrag = trackSliderDrag(fontWeightSlider);
-const cssTextShadowBlurSliderDrag = trackSliderDrag(cssTextShadowBlurSlider);
-const commentLimitSliderDrag = trackSliderDrag(commentLimitSlider);
 const densitySliderDrag = trackSliderDrag(densitySlider);
+const percent = value => Math.round(value * 100) + '%';
+const pixels = value => value + 'px';
+const renderRanges = [
+  // Element prefix, state key, message, field, scale, label, commit event.
+  ['opacity', 'canvasOpacity', 'set-opacity', 'opacity', 1, percent],
+  ['fontsize', 'canvasFontScale', 'set-fontscale', 'scale', 100, percent],
+  ['stroke-opacity', 'strokeOpacity', 'set-stroke-opacity', 'opacity', 100, percent],
+  ['stroke-width', 'strokeWidth', 'set-stroke-width', 'width', 1, pixels],
+  ['css-text-shadow-blur', 'cssTextShadowBlur', 'set-css-text-shadow-blur', 'blur', 1, pixels, 'live'],
+  ['comment-limit', 'commentLimit', 'set-comment-limit', 'limit', 1, value => value ? String(value) : t('unlimited'), 'change'],
+  ['speed', 'scrollSpeed', 'set-scroll-speed', 'speed', 100, percent, 'live'],
+  ['danmaku-font-weight', 'danmakuFontWeight', 'set-danmaku-font', 'fontWeight', null, String, 'live'],
+].map(function ([id, key, message, field, scale, label, commit]) {
+  const slider = document.getElementById(id + '-slider');
+  const output = document.getElementById(id + '-value');
+  const drag = trackSliderDrag(slider);
+  const read = () => {
+    if (slider.disabled) return null;
+    if (key === 'commentLimit' && Number(slider.value) >= COMMENT_LIMIT_SLIDER_UNLIMITED) return 0;
+    return scale ? Number(slider.value) / scale : slider.value;
+  };
+  const preview = () => {
+    const value = read();
+    if (value !== null) output.textContent = label(value);
+  };
+  const post = () => {
+    const value = read();
+    if (value !== null) iina.postMessage(message, {[field]: value});
+  };
+  slider.addEventListener('input', preview);
+  if (commit === 'live') {
+    slider.addEventListener('change', preview);
+    bindLiveRangePost(slider, message, field, read);
+  } else {
+    slider.addEventListener(commit || 'input', post);
+  }
+  return {
+    key, slider,
+    update() {
+      if (drag.active || state[key] === undefined) return;
+      const value = key === 'danmakuFontWeight' ? state[key] || '500' : state[key];
+      slider.value = key === 'commentLimit' && value === 0 ? COMMENT_LIMIT_SLIDER_UNLIMITED
+        : scale === 100 ? Math.round(value * scale) : value;
+      output.textContent = label(value);
+    }
+  };
+});
+const shadowSlider = renderRanges.find(range => range.key === 'cssTextShadowBlur').slider;
 
 // View-only edit state: an empty Custom choice is not a preference change.
 let fontCustomEmptyChoice = false;
@@ -528,12 +359,6 @@ function updateFontUI() {
       fontCustomInput.value = family;
     }
   }
-  if (fontWeightSlider && !fontWeightSliderDrag.active) {
-    fontWeightSlider.value = state.danmakuFontWeight || "500";
-  }
-  if (fontWeightValue) {
-    fontWeightValue.textContent = fontWeightSlider ? fontWeightSlider.value : "500";
-  }
 }
 
 function updateUI() {
@@ -541,37 +366,10 @@ function updateUI() {
   toggleDanmaku.checked = !!state.enabled;
   // Enabling without a source lets main retry discovery for the current video.
   toggleDanmaku.disabled = false;
-  if (!opacitySliderDrag.active) {
-    opacitySlider.value = state.canvasOpacity;
-    opacityValue.textContent = Math.round(state.canvasOpacity * 100) + "%";
-  }
-  if (!fontsizeSliderDrag.active) {
-    fontsizeSlider.value = Math.round(state.canvasFontScale * 100);
-    fontsizeValue.textContent = Math.round(state.canvasFontScale * 100) + "%";
-  }
-  if (!strokeOpacitySliderDrag.active) {
-    strokeOpacitySlider.value = Math.round(state.strokeOpacity * 100);
-    strokeOpacityValue.textContent = Math.round(state.strokeOpacity * 100) + "%";
-  }
-  if (!strokeWidthSliderDrag.active) {
-    strokeWidthSlider.value = state.strokeWidth;
-    strokeWidthValue.textContent = String(state.strokeWidth) + 'px';
-  }
-  if (!cssTextShadowBlurSliderDrag.active && state.cssTextShadowBlur !== undefined) {
-    cssTextShadowBlurSlider.value = state.cssTextShadowBlur;
-    cssTextShadowBlurValue.textContent = String(state.cssTextShadowBlur) + 'px';
-  }
+  renderRanges.forEach(range => range.update());
   updateCssTextShadowMode(state.useCanvasRenderer);
   strokeColorInput.value = state.strokeColor;
   strokeInversionInput.value = state.strokeInversionColor;
-  if (!commentLimitSliderDrag.active) {
-    commentLimitSlider.value = state.commentLimit > 0 ? state.commentLimit : COMMENT_LIMIT_SLIDER_UNLIMITED;
-    commentLimitValue.textContent = state.commentLimit > 0 ? String(state.commentLimit) : t('unlimited');
-  }
-  if (!speedSliderDrag.active) {
-    speedSlider.value = Math.round(state.scrollSpeed * 100);
-    speedValue.textContent = Math.round(state.scrollSpeed * 100) + '%';
-  }
   if (canvasRendererToggle) canvasRendererToggle.checked = state.useCanvasRenderer;
   updateForceSimplifiedUI();
   if (danmakuAutoOffsetToggle) danmakuAutoOffsetToggle.checked = state.danmakuAutoOffset; 
@@ -593,7 +391,7 @@ function updateForceSimplifiedUI() {
 }
 
 function updateCssTextShadowMode(useCanvas) {
-  cssTextShadowBlurSlider.disabled = !!useCanvas;
+  shadowSlider.disabled = !!useCanvas;
   cssTextShadowControl.style.display = useCanvas ? 'none' : '';
 }
 
@@ -729,6 +527,7 @@ if (tabButtons.length) {
       activeTabName = name;
       tabButtons.forEach(function (t) {
         t.classList.toggle("active", t === tab);
+        t.setAttribute('aria-pressed', String(t === tab));
       });
       if (tabBasic) tabBasic.style.display = name === "basic" ? "" : "none";
       if (tabAdvanced) tabAdvanced.style.display = name === "advanced" ? "" : "none";
@@ -776,60 +575,9 @@ if (danmakuAutoOffsetToggle) {
   });
 }
 
-opacitySlider.addEventListener("input", function () {
-  var val = parseFloat(opacitySlider.value);
-  opacityValue.textContent = Math.round(val * 100) + "%";
-  iina.postMessage("set-opacity", { opacity: val });
-});
-
-fontsizeSlider.addEventListener("input", function () {
-  var val = parseFloat(fontsizeSlider.value) / 100;
-  fontsizeValue.textContent = Math.round(val * 100) + "%";
-  iina.postMessage("set-fontscale", { scale: val });
-});
-
-strokeOpacitySlider.addEventListener("input", function () {
-  var val = parseFloat(strokeOpacitySlider.value) / 100;
-  strokeOpacityValue.textContent = Math.round(val * 100) + "%";
-  iina.postMessage("set-stroke-opacity", { opacity: val });
-});
-
-strokeWidthSlider.addEventListener("input", function () {
-  var val = parseFloat(strokeWidthSlider.value);
-  strokeWidthValue.textContent = String(val) + 'px';
-  iina.postMessage("set-stroke-width", { width: val });
-});
-
-function previewCssTextShadowBlur() {
-  if (cssTextShadowBlurSlider.disabled) return;
-  let blur = parseFloat(cssTextShadowBlurSlider.value);
-  cssTextShadowBlurValue.textContent = String(blur) + 'px';
+for (const [input, message] of [[strokeColorInput, 'set-stroke-color'], [strokeInversionInput, 'set-stroke-inversion-color']]) {
+  input.addEventListener('input', () => iina.postMessage(message, {color: input.value}));
 }
-
-cssTextShadowBlurSlider.addEventListener('input', previewCssTextShadowBlur);
-cssTextShadowBlurSlider.addEventListener('change', previewCssTextShadowBlur);
-bindLiveRangePost(cssTextShadowBlurSlider, 'set-css-text-shadow-blur', 'blur', function () {
-  return cssTextShadowBlurSlider.disabled ? null : parseFloat(cssTextShadowBlurSlider.value);
-});
-
-strokeColorInput.addEventListener("input", function () {
-  iina.postMessage("set-stroke-color", { color: strokeColorInput.value });
-});
-
-strokeInversionInput.addEventListener("input", function () {
-  iina.postMessage("set-stroke-inversion-color", { color: strokeInversionInput.value });
-});
-
-commentLimitSlider.addEventListener("input", function () {
-  let val = parseInt(commentLimitSlider.value, 10);
-  commentLimitValue.textContent = val >= COMMENT_LIMIT_SLIDER_UNLIMITED ? t('unlimited') : String(val);
-});
-
-commentLimitSlider.addEventListener("change", function () {
-  let val = parseInt(commentLimitSlider.value, 10);
-  let limit = val >= COMMENT_LIMIT_SLIDER_UNLIMITED ? 0 : val;
-  iina.postMessage("set-comment-limit", { limit: limit });
-});
 
 var DANMAKU_OFFSET_MIN = -30;
 var DANMAKU_OFFSET_MAX = 30;
@@ -911,20 +659,6 @@ function bindLiveRangePost(slider, message, field, readValue) {
   });
 }
 
-if (fontWeightSlider) {
-  fontWeightSlider.addEventListener("input", function () {
-    if (fontWeightValue) fontWeightValue.textContent = fontWeightSlider.value;
-  });
-  bindLiveRangePost(fontWeightSlider, 'set-danmaku-font', 'fontWeight', function () { return fontWeightSlider.value; });
-}
-
-speedSlider.addEventListener("input", function () {
-  var val = parseFloat(speedSlider.value) / 100;
-  speedValue.textContent = Math.round(val * 100) + '%';
-});
-
-bindLiveRangePost(speedSlider, 'set-scroll-speed', 'speed', function () { return parseFloat(speedSlider.value) / 100; });
-
 if (stylePresetSegmented) {
   stylePresetSegmented.addEventListener("click", function (e) {
     var item = e.target && e.target.closest ? e.target.closest(".seg-item") : null;
@@ -940,6 +674,7 @@ let filterDragStartX = 0;
 let filterDragStartDay = null;
 let filterDragEndDay = null;
 let filterTimer = null;
+let sourceRevision;
 
 function flushFilterChange() {
   if (!filterTimer) return;
@@ -947,7 +682,8 @@ function flushFilterChange() {
   filterTimer = null;
   iina.postMessage("set-danmaku-filter", {
     startDay: state.danmakuFilterStartDay,
-    endDay: state.danmakuFilterEndDay
+    endDay: state.danmakuFilterEndDay,
+    ...(sourceRevision === undefined ? {} : {sourceRevision})
   });
 }
 
@@ -1096,6 +832,7 @@ if (densitySlider) {
 }
 
 onPluginMessage("danmaku-filter-info", function (data) {
+  if (data.sourceRevision !== undefined && data.sourceRevision !== sourceRevision) return;
   if (data.fileType !== undefined) state.danmakuType = data.fileType;
   state.sourceTotalCount = data.sourceTotalCount || 0;
   if (!filterDragMode && !filterTimer) {
@@ -1111,7 +848,7 @@ onPluginMessage("danmaku-filter-info", function (data) {
 });
 
 onPluginMessage("danmaku-state", function (data) {
-  if (typeof data.uiLang === 'string' && i18n[data.uiLang] && data.uiLang !== uiLang) {
+  if (locales.includes(data.uiLang) && data.uiLang !== uiLang) {
     uiLang = data.uiLang;
     applyI18n();
     renderFileList();
@@ -1119,43 +856,33 @@ onPluginMessage("danmaku-state", function (data) {
   }
   if (data.enabled !== undefined) state.enabled = data.enabled;
   if (data.canvasMode !== undefined) state.useCanvasRenderer = data.canvasMode === 'default';
-  if (data.canvasOpacity !== undefined) state.canvasOpacity = data.canvasOpacity;
-  if (data.canvasFontScale !== undefined) state.canvasFontScale = data.canvasFontScale;
-  if (data.strokeOpacity !== undefined) state.strokeOpacity = data.strokeOpacity;
-  if (data.strokeWidth !== undefined) state.strokeWidth = data.strokeWidth;
-  if (data.cssTextShadowBlur !== undefined) state.cssTextShadowBlur = data.cssTextShadowBlur;
-  if (data.strokeColor !== undefined) {
-    state.strokeColor = data.strokeColor;
+  for (const key of [...renderRanges.map(range => range.key), 'strokeColor', 'strokeInversionColor',
+    'nicoJsonDurationDiff', 'nicoJsonHasDuration', 'danmakuFontFamily', 'stylePreset', 'danmakuForceSimplified',
+    'danmakuAutoOffset', 'danmakuLoaded', 'danmakuFilterDensity']) {
+    if (data[key] !== undefined) state[key] = data[key];
   }
-  if (data.strokeInversionColor !== undefined) {
-    state.strokeInversionColor = data.strokeInversionColor;
-  }
-  if (data.commentLimit !== undefined) state.commentLimit = data.commentLimit;
-  if (data.scrollSpeed !== undefined) state.scrollSpeed = data.scrollSpeed;
   if (data.danmakuTimeOffsetSec !== undefined) state.danmakuOffsetSeconds = data.danmakuTimeOffsetSec;
-  if (data.nicoJsonDurationDiff !== undefined) state.nicoJsonDurationDiff = data.nicoJsonDurationDiff;
-  if (data.nicoJsonHasDuration !== undefined) state.nicoJsonHasDuration = !!data.nicoJsonHasDuration;
-  if (data.danmakuFontFamily !== undefined) {
-    state.danmakuFontFamily = data.danmakuFontFamily;
-    if (pendingFontFamily === data.danmakuFontFamily) pendingFontFamily = null;
-  }
-  if (data.danmakuFontWeight !== undefined) state.danmakuFontWeight = data.danmakuFontWeight;
-  if (data.stylePreset !== undefined) state.stylePreset = data.stylePreset;
-  if (data.danmakuForceSimplified !== undefined) state.danmakuForceSimplified = !!data.danmakuForceSimplified;
-  if (data.danmakuAutoOffset !== undefined) state.danmakuAutoOffset = !!data.danmakuAutoOffset;
+  if (data.danmakuFontFamily === pendingFontFamily) pendingFontFamily = null;
   applyPositionFilterState(data);
   if (data.blocklist) applyBlocklistState(data.blocklist);
   if (data.dedupe) applyDedupeState(data.dedupe);
   if (data.danmakuBrowserVisible !== undefined) applyBrowserVis(data.danmakuBrowserVisible);
   if (data.danmakuFileType !== undefined) state.danmakuType = data.danmakuFileType;
-  if (data.danmakuLoaded !== undefined) state.danmakuLoaded = data.danmakuLoaded;
-  if (data.danmakuFilterDensity !== undefined) state.danmakuFilterDensity = data.danmakuFilterDensity;
   updateUI();
   updateEnabledUI();
 });
 
 onPluginMessage("danmaku-file-list", function (data) {
-  if ((fileListState.selectedPaths[0] || '') !== ((data.selectedPaths || [])[0] || '')) {
+  const selectedPaths = Array.isArray(data.selectedPaths) ? data.selectedPaths : [];
+  if (sourceRevision !== undefined && !(data.sourceRevision >= sourceRevision)) return;
+  if (data.sourceRevision !== sourceRevision || fileListState.selectedPaths[0] !== selectedPaths[0]) {
+    sourceRevision = data.sourceRevision;
+    clearTimeout(browserPendingList?.timer);
+    browserPendingList = null;
+    browserRefreshNeeded = true;
+    browserVpos = null;
+    browserFollowLive = true;
+    replaceBrowserItems([]);
     endDensityInputEdit();
     if (filterTimer) clearTimeout(filterTimer);
     filterTimer = null;
@@ -1163,7 +890,7 @@ onPluginMessage("danmaku-file-list", function (data) {
   }
   fileListState.xmlFiles = data.xmlFiles || [];
   fileListState.jsonFiles = data.jsonFiles || [];
-  fileListState.selectedPaths = data.selectedPaths || [];
+  fileListState.selectedPaths = selectedPaths;
   fileListState.selectedPaths.forEach(function (path) { delete fileListState.errorPaths[path]; });
   renderFileList();
   updateUI();
@@ -1180,53 +907,37 @@ renderFileList();
 
 var ddpMatchesExpanded = false;
 
+function appendElement(parent, tag, className, text) {
+  const element = document.createElement(tag);
+  element.className = className;
+  if (text !== undefined) element.textContent = text;
+  parent.appendChild(element);
+  return element;
+}
+
 function ddpUpdateUI() {
-  try {
-    if (ddpError) {
-      ddpError.style.display = (ddpState.status === 'error' || ddpState.status === 'no-match') ? '' : 'none';
-      if (ddpState.error && (ddpState.status === 'error' || ddpState.status === 'no-match')) {
-        ddpError.textContent = ddpState.error;
-      }
+  const showError = ddpState.status === 'error' || ddpState.status === 'no-match';
+  ddpError.style.display = showError ? '' : 'none';
+  ddpError.textContent = ddpState.error || '';
+  ddpAutoNetwork.checked = ddpState.autoNetwork;
+  ddpMatchesList.innerHTML = '';
+  const matches = Array.isArray(ddpState.matches) ? ddpState.matches : [];
+  ddpMatchesList.style.display = ddpMatchesExpanded && matches.length ? '' : 'none';
+  for (const match of matches) {
+    if (!match?.episodeId) continue;
+    const selected = String(match.episodeId) === String(ddpState.episodeId);
+    const item = appendElement(ddpMatchesList, 'div', 'dandanplay-match-item' + (selected ? ' selected' : ''));
+    const title = appendElement(item, 'div', 'dandanplay-match-title',
+      (match.animeTitle || 'DanDanPlay') + ' - ' + (match.episodeTitle || ''));
+    if (selected && ddpState.matchType) {
+      const exact = ddpState.matchType === 'hash';
+      const label = appendElement(title, 'span', 'dandanplay-match-type-label', t(exact ? 'match_type_hash' : 'match_type_filename'));
+      if (!exact) label.title = t('match_type_filename_title');
     }
-
-    if (ddpAutoNetwork) ddpAutoNetwork.checked = ddpState.autoNetwork;
-
-    var hasMatches = ddpState.matches && ddpState.matches.length > 0;
-    if (ddpMatches) ddpMatches.style.display = '';
-    if (ddpMatchesList) {
-      if (hasMatches) {
-        ddpMatchesList.innerHTML = '';
-        for (var i = 0; i < ddpState.matches.length; i++) {
-          (function(match) {
-            var item = document.createElement('div');
-            var isSelected = ddpState.episodeId && String(match.episodeId) === String(ddpState.episodeId);
-            item.className = 'dandanplay-match-item' + (isSelected ? ' selected' : '');
-            item.setAttribute('data-clickable', '');
-            var title = document.createElement('div');
-            title.className = 'dandanplay-match-title';
-            title.textContent = match.animeTitle + ' - ' + match.episodeTitle;
-            if (isSelected && ddpState.matchType) {
-              var typeLabel = document.createElement('span');
-              typeLabel.className = 'dandanplay-match-type-label';
-              typeLabel.textContent = ddpState.matchType === 'hash' ? t('match_type_hash') : t('match_type_filename');
-              if (ddpState.matchType === 'filename') {
-                typeLabel.title = t('match_type_filename_title');
-              }
-              title.appendChild(typeLabel);
-            }
-            item.appendChild(title);
-            item.addEventListener('click', function() {
-              iina.postMessage("dandanplay-select-match", { match: match });
-            });
-            ddpMatchesList.appendChild(item);
-          })(ddpState.matches[i]);
-        }
-        ddpMatchesList.style.display = ddpMatchesExpanded ? '' : 'none';
-      } else {
-        ddpMatchesList.style.display = 'none';
-      }
-    }
-  } catch (e) {}
+    item.setAttribute('data-clickable', '');
+    const videoRevision = ddpState.videoRevision;
+    item.addEventListener('click', () => postDdpIntent('dandanplay-select-match', {match}, videoRevision));
+  }
 }
 
 if (ddpAutoNetwork) {
@@ -1275,18 +986,21 @@ let ddpSearchId = 0;
 // must be released when another row is clicked or it stays "loading" forever.
 let ddpPendingBangumiItem = null;
 
-function releasePendingBangumiItem(except) {
-  let item = ddpPendingBangumiItem;
-  if (!item || item === except) return;
+function releasePendingBangumiItem() {
+  if (!ddpPendingBangumiItem) return;
+  ddpPendingBangumiItem._epSub.textContent = t('click_load_episodes');
   ddpPendingBangumiItem = null;
-  item._epLoading = false;
-  if (item._epSub) item._epSub.textContent = t('click_load_episodes');
+}
+
+function postDdpIntent(message, data, videoRevision = ddpState.videoRevision) {
+  iina.postMessage(message, videoRevision === undefined ? data : {...data, videoRevision});
 }
 
 function ddpDoSearch() {
   var keyword = ddpSearchInput ? ddpSearchInput.value.trim() : '';
   if (!keyword) return;
   let searchId = ++ddpSearchId;
+  const videoRevision = ddpState.videoRevision;
   ddpPendingBangumiItem = null;
   if (ddpSearchTimer) clearTimeout(ddpSearchTimer);
   if (ddpSearchResults) {
@@ -1294,14 +1008,11 @@ function ddpDoSearch() {
     ddpSearchResults.style.display = '';
     if (ddpSearchResultsWrapper) ddpSearchResultsWrapper.style.display = '';
     if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = 'none';
-    var loadingEl = document.createElement('div');
-    loadingEl.style.cssText = 'font-size:11px;opacity:0.5;padding:4px';
-    loadingEl.textContent = '...';
-    ddpSearchResults.appendChild(loadingEl);
+    appendElement(ddpSearchResults, 'div', 'dandanplay-search-note', '...');
   }
   if (ddpSearchResultsArrow) ddpSearchResultsArrow.textContent = '\u25B6';
   ddpSearchTimer = setTimeout(function() {
-    iina.postMessage("dandanplay-search", { keyword: keyword, searchId: searchId });
+    postDdpIntent('dandanplay-search', {keyword, searchId}, videoRevision);
     ddpSearchTimer = null;
   }, 500);
 }
@@ -1320,152 +1031,85 @@ if (ddpSearchInput) {
   });
 }
 
-onPluginMessage("dandanplay-status", function (data) {
-  try {
-    if (data.status !== undefined) ddpState.status = data.status;
-    // Reset the previous video's expanded panel so reopening can trigger matching.
-    if (data.status === 'idle') {
-      ddpMatchesExpanded = false;
-      releasePendingBangumiItem();
-    }
-    if (data.episodeId !== undefined) ddpState.episodeId = data.episodeId;
-    if (data.error !== undefined) ddpState.error = data.error;
-    if (data.matches !== undefined) ddpState.matches = data.matches;
-    if (data.autoNetwork !== undefined) ddpState.autoNetwork = data.autoNetwork;
-    if (data.matchType !== undefined) ddpState.matchType = data.matchType;
-    ddpUpdateUI();
-  } catch (e) {}
+onPluginMessage('dandanplay-status', function (data) {
+  if (data.videoRevision < ddpState.videoRevision) return;
+  if (data.videoRevision !== undefined && ddpState.videoRevision !== undefined &&
+      data.videoRevision !== ddpState.videoRevision) {
+    ddpSearchId += 1;
+    clearTimeout(ddpSearchTimer);
+    ddpSearchTimer = null;
+    ddpSearchResults.innerHTML = '';
+    ddpSearchResultsWrapper.style.display = 'none';
+    releasePendingBangumiItem();
+  }
+  Object.assign(ddpState, data);
+  if (data.status === 'idle') {
+    ddpMatchesExpanded = false;
+    if (data.videoRevision === undefined) releasePendingBangumiItem();
+  }
+  ddpUpdateUI();
 });
 
-onPluginMessage("dandanplay-search-result", function (data) {
-  if (data.searchId !== ddpSearchId) return;
-  try {
-    if (!ddpSearchResults) {
-      return;
-    }
-    ddpSearchResults.innerHTML = '';
-    if (ddpSearchResultsWrapper) ddpSearchResultsWrapper.style.display = '';
-
-    if (data && data.error) {
-      if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = 'none';
-      var errEl = document.createElement('div');
-      errEl.className = 'dandanplay-error';
-      errEl.textContent = data.error;
-      ddpSearchResults.appendChild(errEl);
-      return;
-    }
-
-    var animes = (data && data.animes) || [];
-    if (animes.length === 0) {
-      if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = 'none';
-      var emptyEl = document.createElement('div');
-      emptyEl.style.cssText = 'font-size:11px;opacity:0.5;padding:4px';
-      emptyEl.textContent = '\u2014';
-      ddpSearchResults.appendChild(emptyEl);
-      return;
-    }
-
-    if (ddpSearchResultsHeader) ddpSearchResultsHeader.textContent = t('search_results') + ' (' + animes.length + ')';
-    if (ddpSearchResultsArrow) ddpSearchResultsArrow.textContent = '\u25BC';
-    if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = '';
-    ddpSearchResults.style.display = '';
-
-    for (var i = 0; i < animes.length; i++) {
-      (function(anime) {
-        var item = document.createElement('div');
-        item.className = 'dandanplay-search-result-item';
-        item.dataset.animeId = String(anime.animeId);
-        item.setAttribute('data-clickable', '');
-
-        var title = document.createElement('div');
-        title.className = 'dandanplay-search-result-title';
-        title.textContent = anime.animeTitle || '\u2014';
-
-        var sub = document.createElement('div');
-        sub.className = 'dandanplay-search-result-episodes';
-        sub.textContent = t('click_load_episodes');
-
-        item.appendChild(title);
-        item.appendChild(sub);
-        item._epSub = sub;
-
-        item.addEventListener('click', function () {
-          if (item._epList) {
-            item._epList.style.display = item._epList.style.display === 'none' ? '' : 'none';
-            return;
-          }
-          if (item._epLoading) return;
-          releasePendingBangumiItem(item);
-          item._epLoading = true;
-          ddpPendingBangumiItem = item;
-          sub.textContent = t('loading_episodes');
-          iina.postMessage("dandanplay-get-bangumi", { bangumiId: String(anime.animeId), animeTitle: anime.animeTitle, searchId: ddpSearchId });
-        });
-
-        ddpSearchResults.appendChild(item);
-      })(animes[i]);
-    }
-  } catch (e) {
-    ddpSearchResults.innerHTML = '';
-    var errEl = document.createElement('div');
-    errEl.className = 'dandanplay-error';
-    errEl.textContent = t('render_error');
-    ddpSearchResults.appendChild(errEl);
+onPluginMessage('dandanplay-search-result', function ({searchId, animes, error}) {
+  if (searchId !== ddpSearchId) return;
+  ddpSearchResults.innerHTML = '';
+  ddpSearchResultsWrapper.style.display = '';
+  ddpSearchResults.style.display = '';
+  const results = !error && Array.isArray(animes) ? animes.filter(anime => anime?.animeId) : [];
+  ddpSearchResultsToggle.style.display = results.length ? '' : 'none';
+  if (!results.length) {
+    appendElement(ddpSearchResults, 'div', error ? 'dandanplay-error' : 'dandanplay-search-note', error || '—');
+    return;
+  }
+  ddpSearchResultsHeader.textContent = t('search_results') + ' (' + results.length + ')';
+  ddpSearchResultsArrow.textContent = '▼';
+  for (const anime of results) {
+    const item = appendElement(ddpSearchResults, 'div', 'dandanplay-search-result-item');
+    item.dataset.animeId = String(anime.animeId);
+    item.setAttribute('data-clickable', '');
+    appendElement(item, 'div', 'dandanplay-search-result-title', anime.animeTitle || '—');
+    const subtitle = appendElement(item, 'div', 'dandanplay-search-result-episodes', t('click_load_episodes'));
+    item._epSub = subtitle;
+    const videoRevision = ddpState.videoRevision;
+    item.addEventListener('click', function () {
+      if (item._epList) {
+        item._epList.style.display = item._epList.style.display === 'none' ? '' : 'none';
+      } else if (ddpPendingBangumiItem !== item) {
+        releasePendingBangumiItem();
+        ddpPendingBangumiItem = item;
+        subtitle.textContent = t('loading_episodes');
+        postDdpIntent('dandanplay-get-bangumi', {bangumiId: item.dataset.animeId, animeTitle: anime.animeTitle, searchId}, videoRevision);
+      }
+    });
   }
 });
 
-onPluginMessage("dandanplay-bangumi-result", function (data) {
-  if (data.searchId !== ddpSearchId) return;
-  try {
-    if (!ddpSearchResults) {
-      return;
-    }
-    var animeTitle = data.animeTitle;
-    var episodes = data.episodes || [];
-
-    var items = ddpSearchResults.querySelectorAll('.dandanplay-search-result-item');
-    for (var i = 0; i < items.length; i++) {
-      (function(item) {
-        if (item.dataset.animeId !== String(data.bangumiId)) return;
-        item._epLoading = false;
-        if (ddpPendingBangumiItem === item) ddpPendingBangumiItem = null;
-
-        var subEl = item.querySelector('.dandanplay-search-result-episodes');
-        if (data.error) {
-          if (subEl) subEl.textContent = data.error + ' — ' + t('click_retry');
-          return;
-        }
-        if (subEl) subEl.textContent = t('episodes_count').replace('{n}', episodes.length);
-
-        var epList = document.createElement('div');
-        epList.className = 'dandanplay-episode-list';
-        item._epList = epList;
-        for (var j = 0; j < episodes.length; j++) {
-          (function(ep) {
-            var epItem = document.createElement('div');
-            epItem.className = 'dandanplay-episode-item';
-            epItem.setAttribute('data-clickable', '');
-            epItem.textContent = ep.episodeTitle || t('episode_number').replace('{n}', j + 1);
-            epItem.addEventListener('click', function (e) {
-              e.stopPropagation();
-              iina.postMessage("dandanplay-select-episode", {
-                episodeId: ep.episodeId,
-                animeTitle: animeTitle,
-                episodeTitle: ep.episodeTitle
-              });
-            });
-            epList.appendChild(epItem);
-          })(episodes[j]);
-        }
-        item.appendChild(epList);
-      })(items[i]);
-    }
-  } catch (e) {}
+onPluginMessage('dandanplay-bangumi-result', function ({searchId, bangumiId, animeTitle, episodes, error}) {
+  const item = ddpPendingBangumiItem;
+  if (searchId !== ddpSearchId || !item || item.dataset.animeId !== String(bangumiId)) return;
+  ddpPendingBangumiItem = null;
+  if (error) {
+    item._epSub.textContent = error + ' — ' + t('click_retry');
+    return;
+  }
+  const results = Array.isArray(episodes) ? episodes.filter(episode => episode?.episodeId) : [];
+  item._epSub.textContent = t('episodes_count').replace('{n}', results.length);
+  item._epList = appendElement(item, 'div', 'dandanplay-episode-list');
+  const videoRevision = ddpState.videoRevision;
+  results.forEach(function ({episodeId, episodeTitle}, index) {
+    const row = appendElement(item._epList, 'div', 'dandanplay-episode-item',
+      episodeTitle || t('episode_number').replace('{n}', index + 1));
+    row.setAttribute('data-clickable', '');
+    row.addEventListener('click', function (event) {
+      event.stopPropagation();
+      postDdpIntent('dandanplay-select-episode', {episodeId, animeTitle, episodeTitle}, videoRevision);
+    });
+  });
 });
 
 // Virtualize the projected timeline and follow playback with the current row at the bottom.
 var BROWSER_ROW_H = 26;
-var browserVpos = -1; // Centiseconds, including the danmaku offset.
+var browserVpos = null; // Centiseconds, including the danmaku offset.
 var browserFollowLive = true;
 var browserRenderedSourceKey = '';
 var totalEl = document.getElementById("danmaku-browser-total");
@@ -1499,7 +1143,7 @@ function browserRowForVpos(vpos, items) {
 }
 
 // Make embedded timestamps seekable while keeping the remaining text selectable.
-function browserRenderTextWithLinks(text, container) {
+function browserRenderTextWithLinks(text, container, revision) {
   var re = /(^|[^\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?(?![\d:])/g;
   var last = 0, m;
   while ((m = re.exec(text)) !== null) {
@@ -1515,17 +1159,19 @@ function browserRenderTextWithLinks(text, container) {
     var link = document.createElement("span");
     link.className = "danmaku-time-link";
     link.textContent = timeText;
-    (function (vpos) {
-      link.addEventListener("click", function (e) {
-        e.stopPropagation();
-        iina.postMessage("danmaku-seek", { vpos: vpos });
-      });
-    })(sec * 100);
+    bindBrowserSeek(link, sec * 100, revision);
     container.appendChild(link);
     last = m.index + m[0].length;
   }
   if (last === 0) container.textContent = text;
   else if (last < text.length) container.appendChild(document.createTextNode(text.slice(last)));
+}
+
+function bindBrowserSeek(element, vpos, revision) {
+  element.addEventListener('click', function (event) {
+    event.stopPropagation();
+    iina.postMessage('danmaku-seek', revision === undefined ? {vpos} : {vpos, sourceRevision: revision});
+  });
 }
 
 // Clamp the virtual window after projections shrink the list.
@@ -1565,15 +1211,10 @@ function browserRenderList(list) {
     time.className = "danmaku-browser-time";
     time.textContent = browserFmtTime(item.t);
     // Main converts the danmaku position back to video time using the offset.
-    (function (vpos) {
-      time.addEventListener("click", function (e) {
-        e.stopPropagation();
-        iina.postMessage("danmaku-seek", { vpos: vpos });
-      });
-    })(item.t);
+    bindBrowserSeek(time, item.t, list.revision);
     var text = document.createElement("span");
     text.className = "danmaku-browser-text";
-    browserRenderTextWithLinks(item.text, text);
+    browserRenderTextWithLinks(item.text, text, list.revision);
     div.appendChild(time);
     div.appendChild(text);
     list.spacerEl.appendChild(div);
@@ -1597,7 +1238,7 @@ function browserUpdateLiveUI() {
 
 function browserFollowToLive() {
   var list = browserList;
-  if (list.items.length === 0) return;
+  if (list.items.length === 0 || browserVpos === null) return;
   var anchorRow = browserRowForVpos(browserVpos, list.items);
   var viewH = list.el.clientHeight;
   var target = Math.max(0, (anchorRow + 1) * BROWSER_ROW_H - viewH);
@@ -1624,13 +1265,17 @@ function requestBrowserDataRefresh(expired = false) {
 onPluginMessage("danmaku-browser-data", function (data) {
   if (!data || !Array.isArray(data.items)) return;
   // Untagged payloads represent a complete, single-chunk list.
-  const {listId, chunkIndex = 0, done = true} = data;
+  const {listId, sourceRevision: revision, chunkIndex = 0, done = true, total} = data;
+  const source = revision ?? (fileListState.selectedPaths[0] || '');
+  if (revision !== undefined && revision !== sourceRevision) return;
+  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || typeof done !== 'boolean') return;
+  if (total !== undefined && (!Number.isSafeInteger(total) || total < data.items.length)) return;
   if (listId === undefined && (chunkIndex !== 0 || !done)) return;
   if (listId !== undefined && (!Number.isSafeInteger(listId) || listId < browserListId)) return;
   if (chunkIndex === 0 && (listId === undefined || listId > browserListId)) {
     if (browserPendingList) clearTimeout(browserPendingList.timer);
     browserListId = listId ?? browserListId;
-    const pending = {listId, items: [], next: 0, source: fileListState.selectedPaths?.[0] || '', timer: null};
+    const pending = {listId, items: [], next: 0, source, timer: null, total, received: 0};
     browserPendingList = pending;
     if (!done) pending.timer = setTimeout(function () {
       if (browserPendingList !== pending) return;
@@ -1647,6 +1292,14 @@ onPluginMessage("danmaku-browser-data", function (data) {
     }
     return;
   }
+  pending.received += data.items.length;
+  if (pending.total !== total || (total !== undefined && (pending.received > total || done !== (pending.received === total)))) {
+    clearTimeout(pending.timer);
+    browserPendingList = null;
+    browserRefreshNeeded = true;
+    requestBrowserDataRefresh();
+    return;
+  }
   pending.next++;
   for (const item of data.items) {
     if (!item || !Number.isFinite(item.t) || typeof item.text !== 'string' || !item.text) continue;
@@ -1655,8 +1308,23 @@ onPluginMessage("danmaku-browser-data", function (data) {
   if (!done) return;
   clearTimeout(pending.timer);
   browserPendingList = null;
-  browserList.items = pending.items;
   browserRefreshNeeded = false;
+  replaceBrowserItems(pending.items, revision);
+  if (browserRenderedSourceKey !== pending.source) {
+    browserRenderedSourceKey = pending.source;
+    // Ignore deferred scroll adjustments after another list replaces this one.
+    setTimeout(function () {
+      if (browserList.items !== pending.items) return;
+      browserFollowLive = true;
+      browserUpdateLiveUI();
+      browserFollowToLive();
+    }, 0);
+  }
+});
+
+function replaceBrowserItems(items, revision) {
+  browserList.items = items;
+  browserList.revision = revision;
   browserList.rowNodes.forEach(function (el) { el.remove(); });
   browserList.rowNodes.clear();
   var maxScroll = Math.max(0, browserList.items.length * BROWSER_ROW_H - browserList.el.clientHeight);
@@ -1667,20 +1335,12 @@ onPluginMessage("danmaku-browser-data", function (data) {
   browserRenderList(browserList);
   browserUpdateTotal();
   browserUpdateLiveUI();
-  if (browserRenderedSourceKey !== pending.source) {
-    browserRenderedSourceKey = pending.source;
-    // Restore following after scroll events caused by rebuilding the list.
-    setTimeout(function () {
-      browserFollowLive = true;
-      browserUpdateLiveUI();
-      if (browserVpos >= 0) browserFollowToLive();
-    }, 0);
-  }
-});
+}
 
 onPluginMessage("danmaku-visible-time", function (data) {
-  if (!data || typeof data.time !== 'number') return;
-  var vpos = Math.round((data.time + (data.offset || 0)) * 100);
+  if (data.sourceRevision !== undefined && data.sourceRevision !== sourceRevision) return;
+  if (!Number.isFinite(data.time)) return;
+  var vpos = Math.round((data.time + (Number.isFinite(data.offset) ? data.offset : 0)) * 100);
   browserVpos = vpos;
   if (!browserVisToggle || !browserVisToggle.checked) return;
   if (browserRefreshNeeded && !browserPendingList) requestBrowserDataRefresh();
@@ -1921,7 +1581,7 @@ if (dedupeToggle && dedupeSegmented) {
 // Keep virtualization filled when the sidebar height changes, including while paused.
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(function () {
-    if (browserFollowLive && browserVpos >= 0) browserFollowToLive();
+    if (browserFollowLive && browserVpos !== null) browserFollowToLive();
     else browserRenderList(browserList);
   }).observe(browserList.el);
 }

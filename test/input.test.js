@@ -163,3 +163,24 @@ test('Bilibili XML decouples real p[4] date slicing (UTC+8) from synthetic HTML5
   assert.equal(badTsDoc.dateInfo.undatedCount, 1);
   assert.equal(badTsDoc.comments[0].dateSec, 1767196800);
 });
+
+test('missing times in legacy rows stay out of the timeline while numeric zero is still valid', () => {
+  const times = [null, '', ' ', false, true, undefined, 0, '0', -1.25];
+  const docs = times.map((vpos, index) => ({chat: {vpos, content: String(index), user_id: 'user'}}));
+  const comments = parse(docs);
+  assert.deepEqual(comments.map(({text, vpos}) => [text, vpos]), [['6', 0], ['7', 0], ['8', -1]]);
+});
+
+test('episode fallback excludes explicit season conflicts and skips unavailable directories', () => {
+  const {filePathFromUrl, findDanmakuByEpisode} = require('../episode-matcher.js');
+  assert.equal(filePathFromUrl('file:///Show%00.mkv'), null);
+  const result = findDanmakuByEpisode('file:///videos/[Team]%20Show%20S02E07.mkv', {
+    exists() { throw Error('unavailable'); },
+    list() {
+      return [null, {}, {filename: 'Show S01E07.xml'}, {filename: 'Show S02E07.xml'},
+        {filename: 'Show Episode 07.json'}];
+    },
+  });
+  assert.deepEqual(result.xmlFiles.map(row => row.filename), ['Show S02E07.xml']);
+  assert.deepEqual(result.jsonFiles.map(row => row.filename), ['Show Episode 07.json']);
+});

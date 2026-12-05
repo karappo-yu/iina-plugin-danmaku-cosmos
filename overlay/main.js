@@ -1,9 +1,11 @@
 function onPluginMessage(name, callback) {
   iina.onMessage(name, function (data) {
     if (data && typeof data.__encoded === 'string') {
-      data = JSON.parse(decodeURIComponent(data.__encoded));
+      try { data = JSON.parse(decodeURIComponent(data.__encoded)); }
+      catch (_) { return; }
     }
-    callback(data);
+    if (data && typeof data === 'object' && !Array.isArray(data)) callback(data);
+    else if (data == null && ['resize', 'clear-danmaku', 'request-overlay-state'].includes(name)) callback({});
   });
 }
 
@@ -206,8 +208,8 @@ function syncVideoAnchor(videoTimeSec) {
 }
 
 function getVideoTimeSec() {
-  const baseTime = !canvasIsPlaying ? canvasVideoAnchorTime : canvasVideoAnchorTime + ((performance.now() - canvasSystemAnchorTime) / 1000) * playbackSpeed;
-  return baseTime;
+  const elapsed = canvasIsPlaying ? (performance.now() - canvasSystemAnchorTime) / 1000 : 0;
+  return canvasVideoAnchorTime + elapsed * playbackSpeed;
 }
 
 const canvasEventHandlers = {
@@ -222,19 +224,6 @@ const canvasEventHandlers = {
   }
 };
 
-function bindCanvasEvents(instance) {
-  instance.addEventListener("seekDisable", canvasEventHandlers.seekDisable);
-  instance.addEventListener("seekEnable", canvasEventHandlers.seekEnable);
-  instance.addEventListener("jump", canvasEventHandlers.jump);
-}
-
-function unbindCanvasEvents(instance) {
-  if (!instance || typeof instance.removeEventListener !== 'function') return;
-  instance.removeEventListener("seekDisable", canvasEventHandlers.seekDisable);
-  instance.removeEventListener("seekEnable", canvasEventHandlers.seekEnable);
-  instance.removeEventListener("jump", canvasEventHandlers.jump);
-}
-
 function disposeCanvasRenderer() {
   cancelPendingCanvasDraw();
   cancelLoadSuccess();
@@ -248,7 +237,9 @@ function disposeCanvasRenderer() {
   }
   if (emojiRenderer) cleanup('emoji destroy', () => emojiRenderer.destroy());
   if (renderer) {
-    cleanup('unbind', () => unbindCanvasEvents(renderer));
+    cleanup('unbind', () => {
+      for (const [name, handler] of Object.entries(canvasEventHandlers)) renderer.removeEventListener?.(name, handler);
+    });
     cleanup('renderer clear', () => renderer.clear());
     cleanup('renderer destroy', () => renderer.destroy());
   }
@@ -298,7 +289,6 @@ function buildDanmakuFontConfig() {
 
 function reportCanvasError(error) {
   console.log('[overlay] renderer failed: ' + error);
-  stopCanvasLoop();
   disposeCanvasRenderer();
   iina.postMessage("danmaku-load-result", { loadId: currentLoadId, success: false });
 }
@@ -386,22 +376,11 @@ function updateCanvasViewport() {
   const sizeScale = Math.min(1, 8192 / (1080 * outputAspect));
   const canvasWidth = Math.max(1, Math.round(1080 * outputAspect * sizeScale));
   const canvasHeight = Math.max(1, Math.round(1080 * sizeScale));
-  if (niconiComments) {
-    niconiComments.resize(canvasWidth, canvasHeight);
-    if (canvasNicoMode === 'css') {
-      canvas.width = 1;
-      canvas.height = 1;
-    }
-    return {width: canvasWidth, height: canvasHeight};
-  }
-  // CSS mode uses a tiny measurement surface in the engine. The hidden DOM
-  // canvas stays 1x1; its logical viewport travels separately as viewportSize.
-  if (canvasNicoMode === 'css') {
-    canvas.width = 1;
-    canvas.height = 1;
-  } else {
-    canvas.width = canvasWidth;
-    canvas.height = canvasHeight;
+  if (niconiComments) niconiComments.resize(canvasWidth, canvasHeight);
+  // CSS mode receives the logical viewport separately from its backing store.
+  if (!niconiComments || canvasNicoMode === 'css') {
+    canvas.width = canvasNicoMode === 'css' ? 1 : canvasWidth;
+    canvas.height = canvasNicoMode === 'css' ? 1 : canvasHeight;
   }
   return {width: canvasWidth, height: canvasHeight};
 }
@@ -451,7 +430,7 @@ function initCanvasRenderer(data) {
   if (!danmakuVisible) { canvasRebuildPending = true; return; }
   canvasRebuildPending = false;
   const canvas = document.getElementById('niconicomments-canvas');
-  if (!canvas || typeof NiconiComments === 'undefined') return;
+  if (!canvas || typeof NiconiComments === 'undefined') throw new Error('Danmaku renderer unavailable');
   const useCssMode = canvasNicoMode === 'css';
   canvas.style.opacity = useCssMode ? 0 : canvasOpacity;
   canvas.style.display = '';
@@ -485,7 +464,7 @@ function initCanvasRenderer(data) {
   if (danmakuVisible && niconiComments && niconiComments.setPlaybackSpeed) {
     niconiComments.setPlaybackSpeed(playbackSpeed);
   }
-  bindCanvasEvents(niconiComments);
+  for (const [name, handler] of Object.entries(canvasEventHandlers)) niconiComments.addEventListener(name, handler);
   drawCanvasAtVpos((getVideoTimeSec() + danmakuTimeOffsetSec) * 100, true);
   if (isPaused && useCssMode) {
     niconiComments.pauseCSS();
@@ -666,22 +645,19 @@ onPluginMessage("pause-state", (data) => {
   isPaused = !!data.paused;
   canvasIsPlaying = !isPaused;
   syncVideoAnchor(anchoredTime);
-  if (niconiComments) {
-    if (isPaused) {
-      stopCanvasLoop();
-      niconiComments.pauseCSS();
-      startCanvasLoop();
-    } else {
-      niconiComments.resumeCSS();
-      startCanvasLoop();
-    }
-  }
-  if (resync && danmakuVisible && niconiComments) requestCanvasDraw(true);
+  if (!niconiComments) return;
+  if (isPaused) {
+    stopCanvasLoop();
+    niconiComments.pauseCSS();
+  } else niconiComments.resumeCSS();
+  if (resync && danmakuVisible) requestCanvasDraw(true);
+  else startCanvasLoop();
 });
 
-onPluginMessage("playback-speed", (data) => {
+onPluginMessage("playback-speed", ({speed, sourceId}) => {
+  if (!Number.isFinite(speed) || speed <= 0 || (sourceId !== undefined && sourceId !== latestMessageId)) return;
   const anchoredTime = getVideoTimeSec();
-  playbackSpeed = data && data.speed ? data.speed : 1.0;
+  playbackSpeed = speed;
   syncVideoAnchor(anchoredTime);
   // CSS hands active scrolling nodes to frame-driven motion on its next draw.
   if (danmakuVisible && niconiComments && niconiComments.setPlaybackSpeed) {
@@ -704,6 +680,7 @@ function syncPlaybackState(data) {
 }
 
 onPluginMessage("toggle-danmaku", (data) => {
+  if (typeof data.enabled !== 'boolean') return;
   cancelRevealAck();
   syncPlaybackState(data);
   danmakuVisible = !!data.enabled;
@@ -765,8 +742,9 @@ onPluginMessage("set-css-text-shadow-blur", (data) => {
   if (canvasNicoMode === 'css' && formattedComments) scheduleCanvasRebuild();
 });
 
-onPluginMessage("set-scroll-speed", (data) => {
-  scrollSpeed = data.speed;
+onPluginMessage("set-scroll-speed", ({speed}) => {
+  if (!Number.isFinite(speed) || speed <= 0) return;
+  scrollSpeed = speed;
   // An upcoming style rebuild already consumes this value. Do not remap the
   // old renderer's timeline while it is waiting to be replaced.
   if (canvasRebuildPending) return;
@@ -780,10 +758,9 @@ onPluginMessage("set-scroll-speed", (data) => {
   }
 });
 
-onPluginMessage("set-danmaku-offset", (data) => {
-  if (data.offset !== undefined) {
-    danmakuTimeOffsetSec = Number(data.offset) || 0;
-  }
+onPluginMessage("set-danmaku-offset", ({offset}) => {
+  if (!Number.isFinite(offset)) return;
+  danmakuTimeOffsetSec = offset;
   if (danmakuVisible && formattedComments && niconiComments) {
     // An offset change is a seek: clear old CSS nodes before drawing the new time.
     niconiComments.clear();

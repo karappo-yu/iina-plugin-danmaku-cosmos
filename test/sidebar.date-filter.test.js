@@ -34,7 +34,13 @@ function createSidebar() {
           return on;
         },
       },
-      closest() { return this; }, querySelectorAll() { return []; }, querySelector(selector) { return this.children.find(child => child.tagName.toLowerCase() === selector) || null; },
+      closest() { return this; },
+      querySelectorAll(selector) {
+        return queryAll(this, child => selector.startsWith('.')
+          ? child.classList?.contains(selector.slice(1))
+          : child.tagName?.toLowerCase() === selector);
+      },
+      querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
       appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
       remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this); this.parentNode = null; },
       getAttribute(name) { return attributes[name]; },
@@ -78,11 +84,6 @@ function createSidebar() {
     if (attrs.id) elements.set(attrs.id, el);
     if (el.dataset.tab && el.classList.contains('tab')) tabs.push(el);
     if (!/\/\s*$/.test(attrText) && !/^(input|meta|link|br|hr)$/i.test(tag)) rootStack.push(el);
-  }
-  const segmented = elements.get('style-preset-segmented');
-  if (segmented) {
-    segmented.querySelectorAll = selector => selector === '.seg-item'
-      ? queryAll(segmented, n => n.classList.contains('seg-item')) : [];
   }
   const document = Object.assign(element(), {
     documentElement: element('HTML'),
@@ -557,8 +558,6 @@ test('browser timestamps format inset positions before video start', () => {
 function createBrowserListHarness() {
   const h = createSidebar();
   const list = h.context.browserList;
-  list.spacerEl = h.document.createElement('DIV');
-  list.emptyEl = h.document.createElement('DIV');
   list.el.clientHeight = 200;
   list.el.scrollTop = 0;
   return {...h,
@@ -786,18 +785,17 @@ test('the sidebar follows the plugin language reported by main', () => {
 
 test('sidebar localization covers every declared label in all three languages', () => {
   const {context} = createSidebar();
-  const keys = Object.keys(context.i18n.en).sort();
+  const dictionary = vm.runInContext('i18n', context);
   const placeholders = value => Array.from(value.matchAll(/\{\w+\}/g), match => match[0]).sort();
-  const labels = Array.from(html.matchAll(/\bdata-i18n(?:-placeholder)?="([^"]+)"/g), match => match[1]);
-  for (const lang of ['en', 'ja', 'zh']) {
-    const dictionary = context.i18n[lang];
-    assert.deepEqual(Object.keys(dictionary).sort(), keys, lang);
-    for (const key of keys) {
-      assert.ok(dictionary[key].trim(), `${lang}.${key}`);
-      assert.deepEqual(placeholders(dictionary[key]), placeholders(context.i18n.en[key]), `${lang}.${key}`);
+  for (const [key, row] of Object.entries(dictionary)) {
+    assert.equal(row.length, 3, key);
+    for (const value of row) {
+      assert.ok(value.trim(), key);
+      assert.deepEqual(placeholders(value), placeholders(row[0]), key);
     }
-    for (const label of labels) assert.ok(Object.hasOwn(dictionary, label), `${lang}.${label}`);
   }
+  const labels = Array.from(html.matchAll(/\bdata-i18n(?:-aria-label|-label|-placeholder)?="([^"]+)"/g), match => match[1]);
+  for (const label of labels) assert.ok(Object.hasOwn(dictionary, label), label);
 });
 
 test('density applies when a drag pauses and on release, without resending the same value', () => {
@@ -940,4 +938,58 @@ test('interrupted density edits allow the next standalone change', () => {
     slider.value = '400'; slider.fire('change');
     assert.deepEqual(h.messages.filter(m => m.name === 'set-danmaku-filter-density').map(m => m.data.density), [350, 400], finish);
   }
+});
+
+test('changing source discards incomplete timeline data and scopes row seeks', () => {
+  const h = createBrowserListHarness();
+  function chunk(sourceRevision, listId, chunkIndex, done, total, text) {
+    h.emit('danmaku-browser-data', {sourceRevision, listId, chunkIndex, done, total, items: [{t: 0, text}]});
+  }
+  h.emit('danmaku-file-list', {sourceRevision: 1, selectedPaths: ['/shared.xml']});
+  chunk(1, 1, 0, true, 1, 'first video');
+  chunk(1, 2, 0, false, 2, 'pending');
+  assert.deepEqual(h.labels(), ['first video']);
+  h.emit('danmaku-file-list', {sourceRevision: 2, selectedPaths: ['/shared.xml']});
+  chunk(1, 2, 1, true, 2, 'delayed');
+  chunk(1, 3, 0, true, 1, 'old refresh');
+  assert.deepEqual(h.labels(), []);
+  chunk(2, 4, 0, true, 2, 'truncated');
+  assert.deepEqual(h.labels(), []);
+  chunk(2, 5, 0, true, 1, 'new');
+  assert.deepEqual(h.labels(), ['new']);
+  const row = h.context.browserList.rowNodes.get(0);
+  row.children[0].fire('click');
+  assert.deepEqual({...h.messages.at(-1).data}, {sourceRevision: 2, vpos: 0});
+});
+
+test('malformed bridge envelopes preserve the settings UI', () => {
+  const h = createSidebar();
+  h.emit('danmaku-state', {__encoded: '%oops'});
+  h.emit('danmaku-state', {__encoded: 'not-json'});
+  h.emit('danmaku-state', {__encoded: 'null'});
+  assert.equal(h.elements.get('toggle-danmaku').checked, true);
+});
+
+test('switching videos cancels a queued search and discards the old results', () => {
+  const h = createSidebar();
+  const input = h.elements.get('dandanplay-search-input');
+  const search = h.elements.get('dandanplay-search-go-btn');
+  const results = h.elements.get('dandanplay-search-results-list');
+  h.emit('dandanplay-status', {status: 'idle', videoRevision: 1});
+  input.value = 'first';
+  search.fire('click');
+  h.flush();
+  const first = h.messages.findLast(m => m.name === 'dandanplay-search');
+  assert.equal(first.data.videoRevision, 1);
+  input.value = 'queued';
+  search.fire('click');
+  h.emit('dandanplay-status', {status: 'idle', videoRevision: 2});
+  h.flush();
+  assert.equal(h.messages.filter(m => m.name === 'dandanplay-search').length, 1);
+  h.emit('dandanplay-search-result', {searchId: first.data.searchId, animes: [{animeId: 1}]});
+  assert.equal(results.children.length, 0);
+  input.value = 'new';
+  search.fire('click');
+  h.flush();
+  assert.equal(h.messages.findLast(m => m.name === 'dandanplay-search').data.videoRevision, 2);
 });

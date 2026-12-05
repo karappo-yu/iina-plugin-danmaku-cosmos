@@ -3,7 +3,10 @@
 function filePathFromUrl(url) {
   const match = typeof url === 'string' && /^file:\/\/(?:localhost)?(\/[^?#]*)/i.exec(url);
   if (!match) return null;
-  try { return decodeURIComponent(match[1]); } catch (e) { return match[1]; }
+  try {
+    const path = decodeURIComponent(match[1]);
+    return path.includes('\0') ? null : path;
+  } catch (_) { return match[1]; }
 }
 
 function extractNumberFromName(name) {
@@ -47,28 +50,30 @@ function extractNumberFromName(name) {
   return null;
 }
 
-function extractEpisodeNumber(videoPath) {
-  let filename = videoPath.replace(/.*[/\\]/, '').replace(/\.[^.]+$/, '');
-  return extractNumberFromName(filename);
+function stem(filename) {
+  return filename.slice(filename.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
 }
 
-function extractDanmakuNumber(filename) {
-  return extractNumberFromName(filename.replace(/\.[^.]+$/, ''));
+function explicitSeason(name) {
+  const tagged = /(?:^|[^a-z0-9])s(\d{1,2})e\d{1,3}/i.exec(name);
+  return tagged ? Number(tagged[1]) : null;
 }
 
 function findDanmakuByEpisode(videoUrl, fileApi) {
   let path = filePathFromUrl(videoUrl);
   if (!path) return { xmlFiles: [], jsonFiles: [] };
 
-  let videoDir = path.replace(/[/\\][^/\\]+$/, '');
-  let videoEpNum = extractEpisodeNumber(path);
-  let videoBaseName = path.replace(/.*[/\\]/, '').replace(/\.[^.]+$/, '').normalize('NFC');
+  let videoDir = path.slice(0, path.lastIndexOf('/'));
+  let videoBaseName = stem(path).normalize('NFC');
+  let videoEpNum = extractNumberFromName(videoBaseName);
+  let videoSeason = explicitSeason(videoBaseName);
 
   let searchDirs = [videoDir];
   let altDirNames = ['弹幕', 'Comments', 'コメント'];
   for (let i = 0; i < altDirNames.length; i++) {
     let altDir = videoDir + '/' + altDirNames[i];
-    if (fileApi.exists(altDir)) searchDirs.push(altDir);
+    try { if (fileApi.exists(altDir)) searchDirs.push(altDir); }
+    catch (_) { /* An unavailable subfolder should not hide sibling sources. */ }
   }
 
   const groups = {xml: [[], [], []], json: [[], [], []]};
@@ -82,9 +87,9 @@ function findDanmakuByEpisode(videoUrl, fileApi) {
 
     for (let j = 0; j < items.length; j++) {
       let item = items[j];
-      if (item.isDir) continue;
+      if (!item || item.isDir || typeof item.filename !== 'string') continue;
       let fname = item.filename;
-      if (fname.charAt(0) === '.') continue;
+      if (fname.charAt(0) === '.' || fname.includes('/')) continue;
       const extStart = fname.lastIndexOf('.');
       const ext = fname.slice(extStart + 1).toLowerCase();
       if (extStart < 0 || (ext !== 'json' && ext !== 'xml')) continue;
@@ -102,7 +107,11 @@ function findDanmakuByEpisode(videoUrl, fileApi) {
       let isPrefixMatch = !isExactMatch && normalizedBaseName.startsWith(videoBaseName);
       if (/\d$/.test(videoBaseName) && /^\d/.test(normalizedBaseName.slice(videoBaseName.length))) isPrefixMatch = false;
       const rank = isExactMatch ? 0 : isPrefixMatch ? 1 : 2;
-      if (rank === 2 && (videoEpNum === null || extractDanmakuNumber(fname) !== videoEpNum)) continue;
+      if (rank === 2) {
+        const season = explicitSeason(fileBaseName);
+        if (videoEpNum === null || extractNumberFromName(fileBaseName) !== videoEpNum ||
+            (videoSeason !== null && season !== null && season !== videoSeason)) continue;
+      }
       groups[ext][rank].push({
         filename: fname,
         path: filePath,

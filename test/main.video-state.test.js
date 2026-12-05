@@ -1193,7 +1193,7 @@ test('DDP failure or no match before discovery waits for local candidates instea
   for (const outcome of ['error', 'unmatched']) {
     const h = createHarness(true, true, {}, false, false);
     const url = 'file:///videos/B.mp4';
-    h.setFile(ddpCacheFile(url), JSON.stringify({episodeId: 8,
+    h.setFile(ddpCacheFile(url), JSON.stringify({videoPath: url, episodeId: 8,
       cachedAt: Date.now() - 25 * 60 * 60 * 1000, comments: [{t: 100, text: 'stale B'}]}));
     h.readyOverlay(); h.setVideo(url);
     h.emitSidebar('dandanplay-trigger-match'); await flushMicrotasks();
@@ -1212,7 +1212,7 @@ test('DDP failure or no match before discovery waits for local candidates instea
 test('cached DDP discovery cannot replace a manual source that finished during the yield', async () => {
   const h = createHarness(false, true, {}, false, false);
   const url = 'file:///videos/B.mp4';
-  h.setFile(ddpCacheFile(url), JSON.stringify({episodeId: 8, cachedAt: Date.now(),
+  h.setFile(ddpCacheFile(url), JSON.stringify({videoPath: url, episodeId: 8, cachedAt: Date.now(),
     animeTitle: 'Old title', comments: [{t: 100, text: 'old cached B'}]}));
   h.readyOverlay(); h.setVideo(url);
   h.emitSidebar('dandanplay-select-episode', {episodeId: 8, animeTitle: 'New title'});
@@ -1230,7 +1230,7 @@ test('an early manual DDP failure on a network URL can still use its stale cache
   const h = createHarness(true, true, {}, false, false);
   const url = 'https://example.com/video.m3u8';
   h.setNetworkResource(true);
-  h.setFile(ddpCacheFile(url), JSON.stringify({episodeId: 8,
+  h.setFile(ddpCacheFile(url), JSON.stringify({videoPath: url, episodeId: 8,
     cachedAt: Date.now() - 25 * 60 * 60 * 1000, comments: [{t: 100, text: 'stale network'}]}));
   h.readyOverlay(); h.setVideo(url);
   h.emitSidebar('dandanplay-trigger-match'); await flushMicrotasks();
@@ -1417,7 +1417,7 @@ test('automatic loading handles file.read exceptions as a load failure', () => {
 
   assert.deepEqual(Array.from(harness.context.pluginState.danmakuFileList.selectedPaths), []);
   assert.equal(harness.context.pluginState.currentDanmakuStatus.isLoaded, false);
-  assert.equal(harness.context.pendingDanmaku, null);
+  assert.equal(loadedComments(harness.overlayMessages).length, 0);
   assert.ok(harness.osdMessages.includes('Cannot read danmaku file: C.xml'));
   const errors = harness.sidebarMessages.filter((message) => message.name === 'danmaku-file-error');
   assert.equal(errors.at(-1).data.path, filePath);
@@ -1496,7 +1496,7 @@ test('manual network loading before readiness enables and flushes the latest sou
   await flushMicrotasks();
 
   assert.equal(harness.context.pluginState.danmakuEnabled, true);
-  assert.notEqual(harness.context.pendingDanmaku, null);
+  assert.deepEqual(Array.from(harness.context.pluginState.danmakuFileList.selectedPaths), ['dandanplay://7']);
   assert.equal(loadedComments(harness.overlayMessages).length, 0);
   harness.readyOverlay();
   assert.equal(loadedComments(harness.overlayMessages).length, 1);
@@ -1659,7 +1659,7 @@ for (const response of [
 test('a DanDanPlay application error with comments keeps the existing cache', async () => {
   const h = createHarness(true, true);
   const url = 'file:///videos/C.mp4';
-  h.setFile(ddpCacheFile(url), JSON.stringify({episodeId: 7, cachedAt: Date.now() - 86400000, comments: [{t: 100, text: 'cached'}]}));
+  h.setFile(ddpCacheFile(url), JSON.stringify({videoPath: url, episodeId: 7, cachedAt: Date.now() - 86400000, comments: [{t: 100, text: 'cached'}]}));
   h.readyOverlay();
   h.setVideo(url);
   await flushMicrotasks();
@@ -1749,7 +1749,7 @@ test('cache rejects invalid shapes and path collisions, and treats future dates 
   assert.equal(h.context.ddpReadVideoCache(url), null);
   h.setFile(file, JSON.stringify({episodeId: 7, comments: [], videoPath: 'different', cachedAt: Date.now()}));
   assert.equal(h.context.ddpReadVideoCache(url), null);
-  h.setFile(file, JSON.stringify({episodeId: 7, comments: [], cachedAt: Date.now() + 60000}));
+  h.setFile(file, JSON.stringify({videoPath: url, episodeId: 7, comments: [], cachedAt: Date.now() + 60000}));
   assert.equal(h.context.ddpReadVideoCache(url).stale, true);
 });
 
@@ -1999,7 +1999,7 @@ test('renderer errors update load status while stale replies cannot alter the ne
 test('fresh cache bypasses matching and malformed DDP rows do not discard valid comments', async () => {
   const h = createHarness(true,true);
   const url='file:///videos/C.mp4';
-  h.setFile(ddpCacheFile(url),JSON.stringify({episodeId:7,cachedAt:Date.now(),comments:[{t:100,text:'cached'}]}));
+  h.setFile(ddpCacheFile(url),JSON.stringify({videoPath: url, episodeId:7,cachedAt:Date.now(),comments:[{t:100,text:'cached'}]}));
   h.readyOverlay();
   h.setVideo(url);
   await flushMicrotasks();
@@ -2016,7 +2016,7 @@ test('network replays reuse the fresh cache in either priority mode without a di
     const url = 'https://example.com/episode-7.m3u8';
     const cacheFile = ddpCacheFile(url);
     h.setNetworkResource(true);
-    h.setFile(cacheFile, JSON.stringify({episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'cached'}]}));
+    h.setFile(cacheFile, JSON.stringify({videoPath: url, episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'cached'}]}));
     h.readyOverlay();
     h.setVideo(url);
     await flushMicrotasks();
@@ -2041,7 +2041,7 @@ test('enabling after discovery and falling back after expiry share one parsed ca
       const url = network ? 'https://example.com/episode-7.m3u8' : 'file:///videos/C.mp4';
       const cacheFile = ddpCacheFile(url);
       h.setNetworkResource(network);
-      h.setFile(cacheFile, JSON.stringify({episodeId: 7, cachedAt: now - day + 1, comments: [{t: 100, text: 'cached'}]}));
+      h.setFile(cacheFile, JSON.stringify({videoPath: url, episodeId: 7, cachedAt: now - day + 1, comments: [{t: 100, text: 'cached'}]}));
       h.readyOverlay();
       h.setVideo(url);
       assert.deepEqual(h.fileReads, [cacheFile]);
@@ -2067,7 +2067,7 @@ test('a successful refresh replaces the session cache even if the old file remai
   const url = 'file:///videos/C.mp4';
   const cacheFile = ddpCacheFile(url);
   const h = createHarness(true, true);
-  h.setFile(cacheFile, JSON.stringify({episodeId: 7, cachedAt: Date.now() - 86400000, comments: [{t: 100, text: 'old'}]}));
+  h.setFile(cacheFile, JSON.stringify({videoPath: url, episodeId: 7, cachedAt: Date.now() - 86400000, comments: [{t: 100, text: 'old'}]}));
   h.readyOverlay();
   h.setVideo(url);
   await flushMicrotasks();
@@ -2093,7 +2093,7 @@ test('choosing any cached episode from the file list supersedes a pending downlo
   for (const priorEpisode of [7, 9]) {
     const h = createHarness(true);
     const url = 'file:///videos/C.mp4';
-    h.setFile(ddpCacheFile(url), JSON.stringify({episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'keep seven'}]}));
+    h.setFile(ddpCacheFile(url), JSON.stringify({videoPath: url, episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'keep seven'}]}));
     h.readyOverlay();
     h.setVideo(url);
     h.ackLoad();
@@ -2347,7 +2347,9 @@ test('all state settings restore from one sidebar request without document seria
   assert.deepEqual(state.blocklist, {enabled: true, words: ['`literal`']});
   assert.deepEqual(state.dedupe, {enabled: true, window: 2});
   assert.equal(state.danmakuBlockTopEnabled, true);
-  assert.equal('danmakuCache' in state, false);
+  for (const key of ['danmakuCache', 'danmakuFileList', 'nicoJsonDateInfo', 'dandanplayState']) {
+    assert.equal(key in state, false, key);
+  }
   assert.equal(h.sidebarHandlers.has('danmaku-position-filter-request'), false);
   assert.equal(h.sidebarHandlers.has('danmaku-blocklist-request'), false);
   assert.equal(h.sidebarHandlers.has('danmaku-dedupe-request'), false);
@@ -3518,4 +3520,68 @@ test('Show/Hide Danmaku Overlay menu items synchronize danmakuEnabled, observers
   assert.equal(h.overlayMessages.findLast(m => m.name === 'toggle-danmaku').data.enabled, true);
   h.emitEvent('mpv.time-pos.changed', 13.5);
   assert.equal(h.overlayMessages.filter(m => m.name === 'time-update').length, beforeTimeUpdates + 1, 'time observer resumes when shown');
+});
+
+test('old sidebar intents cannot seek or filter a newer selection', () => {
+  const h = createHarness(true);
+  const day1 = Date.UTC(2024, 1, 1) / 86400000;
+  const day2 = day1 + 1;
+  const xml = '<packet><chat vpos="100" date="' + day1 * 86400 + '">first</chat>' +
+    '<chat vpos="200" date="' + day2 * 86400 + '">second</chat></packet>';
+  h.setFile('/videos/A.xml', xml);
+  h.setFile('/videos/B.xml', xml);
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  const revision = () => h.sidebarMessages.findLast(message => message.name === 'danmaku-file-list').data.sourceRevision;
+  const old = revision();
+  h.setVideo('file:///videos/B.mp4');
+  const seeks = [];
+  h.context.iina.core.seekTo = time => seeks.push(time);
+  h.emitSidebar('set-danmaku-filter', {sourceRevision: old, startDay: day2, endDay: day2});
+  h.emitSidebar('danmaku-seek', {sourceRevision: old, vpos: 200});
+  assert.equal(h.context.pluginState.danmakuFilterStartDay, null);
+  assert.deepEqual(seeks, []);
+  h.emitSidebar('set-danmaku-filter', {sourceRevision: revision(), startDay: day2, endDay: day2});
+  h.emitSidebar('danmaku-seek', {sourceRevision: revision(), vpos: 200});
+  assert.equal(h.context.pluginState.danmakuFilterStartDay, day2);
+  assert.deepEqual(seeks, [2]);
+});
+
+test('network search and episode requests reject application failures with result arrays', async () => {
+  const h = createHarness(true);
+  h.emitSidebar('dandanplay-search', {keyword: 'anime', searchId: 1});
+  h.resolveHttp(0, {statusCode: 200, data: {success: false, errorMessage: 'search failed', animes: [{animeId: 1}]}});
+  await flushMicrotasks();
+  assert.deepEqual(h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data,
+    {searchId: 1, animes: [], error: 'search failed'});
+
+  h.emitSidebar('dandanplay-get-bangumi', {bangumiId: 1, searchId: 1});
+  h.resolveNextHttp({statusCode: 200, data: {success: false, errorMessage: 'show failed', bangumi: {episodes: [{episodeId: 1}]}}});
+  await flushMicrotasks();
+  const {error, episodes} = h.sidebarMessages.findLast(m => m.name === 'dandanplay-bangumi-result').data;
+  assert.deepEqual({error, episodes}, {error: 'show failed', episodes: []});
+});
+
+test('cache reads old keys without letting a mismatched URL override the current entry', () => {
+  const h = createHarness(true);
+  const url = 'file:///videos/C.mp4';
+  const legacyPath = '@data/danmaku-cache/' + (Array.from(url).reduce((hash, char) => Math.imul(hash, 33) + char.charCodeAt(0), 5381) >>> 0).toString(36) + '.json';
+  const entry = {episodeId: 7, comments: [{t: 100, text: 'existing'}], cachedAt: Date.now()};
+  h.setFile(legacyPath, JSON.stringify(entry));
+  h.setFile(ddpCacheFile(url), JSON.stringify({...entry, episodeId: 100}));
+  assert.equal(h.context.ddpReadVideoCache(url).episodeId, 7);
+  h.setFile(legacyPath, JSON.stringify({...entry, videoPath: 'file:///other/C.mp4'}));
+  assert.equal(h.context.ddpReadVideoCache(url), null);
+  h.setFile(ddpCacheFile(url), JSON.stringify({...entry, videoPath: url, episodeId: 8}));
+  assert.equal(h.context.ddpReadVideoCache(url).episodeId, 8);
+});
+
+test('selecting a local source preserves the active search for the same video', async () => {
+  const h = createHarness(true);
+  h.setVideo('file:///videos/A.mp4');
+  h.emitSidebar('dandanplay-search', {keyword: 'anime', searchId: 1});
+  h.emitSidebar('select-danmaku-file', {path: '/videos/A.xml'});
+  h.resolveNextHttp({statusCode: 200, data: {animes: [{animeId: 1}]}});
+  await flushMicrotasks();
+  assert.deepEqual(h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data.animes, [{animeId: 1}]);
 });

@@ -162,7 +162,10 @@ function parseDanmakuSource(rawContent, path, sourceHint) {
   let durationSec = null, ordinal = 0;
   function add(value) {
     const id = ordinal++;
-    if (typeof value.text !== 'string' || value.text === '' || !Number.isSafeInteger(Math.round(value.vpos))) return;
+    if (typeof value.text !== 'string' || !value.text) return;
+    const time = value.vpos;
+    const vpos = typeof time === 'number' || (typeof time === 'string' && time.trim()) ? Math.round(time) : NaN;
+    if (!Number.isSafeInteger(vpos)) return;
     const commands = (Array.isArray(value.commands) ? value.commands : String(value.commands || '').split(/\s+/)).filter(function (c) { return typeof c === 'string' && c.length > 0; });
     if (value.isOwner && value.text[0] === '/' && commands.indexOf('invisible') === -1) commands.push('invisible');
     const dateSec = Number.isSafeInteger(Math.floor(value.dateSec)) && value.dateSec > 0 ? Math.floor(value.dateSec) : 0;
@@ -172,14 +175,16 @@ function parseDanmakuSource(rawContent, path, sourceHint) {
     const rawDay = value.dated && postedSec > 0 ? Math.floor((postedSec + tzOffset) / 86400) : null;
     // Keep days within 1970-01-01..9999-12-31 so sidebar formatFilterDay() never throws RangeError.
     const day = rawDay !== null && rawDay >= 0 && rawDay <= 2932896 ? rawDay : null;
+    const order = Number(value.densityOrder);
+    const number = Number(value.no);
     const comment = {
-      id: id, vpos: Math.round(value.vpos), text: value.text,
+      id, vpos, text: value.text,
       pos: getCommentPosition(commands), commands: Object.freeze(commands), userId: String(value.userId == null ? '' : value.userId),
-      no: Number(value.no) || 0, day: day, nicoru: Number(value.nicoru) || 0,
+      no: Number.isFinite(number) ? number : 0, day: day, nicoru: Number(value.nicoru) || 0,
       isOwner: !!value.isOwner, isEasy: !!value.isEasy,
       dateSec: dateSec, dateUsec: Math.max(0, Math.min(999999, Math.floor(Number(value.dateUsec)) || 0)),
       premium: value.premium !== false, isMyPost: !!value.isMyPost,
-      densityOrder: value.densityOrder > 0 ? value.densityOrder : null,
+      densityOrder: Number.isFinite(order) && order > 0 ? value.densityOrder : null,
     };
     comments.push(Object.freeze(comment));
     if (value.dated && !comment.isOwner && !comment.isEasy) {
