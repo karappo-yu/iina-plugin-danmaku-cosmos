@@ -740,30 +740,21 @@ onPluginMessage("set-danmaku-style", (data) => {
   if (formattedComments) scheduleCanvasRebuild();
 });
 
-onPluginMessage("set-fontscale", (data) => {
-  canvasFontScale = data.scale;
-  if (formattedComments) scheduleCanvasRebuild();
-});
-
-onPluginMessage("set-canvas-mode", (data) => {
-  canvasNicoMode = data.mode;
-  if (formattedComments) scheduleCanvasRebuild();
-});
-
-onPluginMessage("set-stroke-opacity", (data) => {
-  strokeOpacity = data.opacity;
-  if (formattedComments) scheduleCanvasRebuild();
-});
-
-onPluginMessage("set-stroke-width", (data) => {
-  strokeWidth = data.width;
-  if (formattedComments) scheduleCanvasRebuild();
-});
-
-onPluginMessage("set-stroke-color", (data) => {
-  strokeColor = data.color;
-  if (formattedComments) scheduleCanvasRebuild();
-});
+for (const [message, field, setting] of [
+  ['set-fontscale', 'scale', 'canvasFontScale'],
+  ['set-canvas-mode', 'mode', 'canvasMode'],
+  ['set-stroke-opacity', 'opacity', 'strokeOpacity'],
+  ['set-stroke-width', 'width', 'strokeWidth'],
+  ['set-stroke-color', 'color', 'strokeColor'],
+  ['set-stroke-inversion-color', 'color', 'strokeInversionColor'],
+  ['set-comment-limit', 'limit', 'commentLimit'],
+]) {
+  onPluginMessage(message, (data) => {
+    if (!data || data[field] === undefined) return;
+    applyOverlaySettings({[setting]: data[field]});
+    if (formattedComments) scheduleCanvasRebuild();
+  });
+}
 
 onPluginMessage("set-css-text-shadow-blur", (data) => {
   if (!data || typeof data.blur !== 'number' || !isFinite(data.blur) || data.blur < 0 || data.blur > 10) return;
@@ -772,16 +763,6 @@ onPluginMessage("set-css-text-shadow-blur", (data) => {
   // Canvas retains the setting for a later mode switch. A CSS rebuild also
   // regenerates repeated-emoji tiles with the new shadow, including while paused.
   if (canvasNicoMode === 'css' && formattedComments) scheduleCanvasRebuild();
-});
-
-onPluginMessage("set-stroke-inversion-color", (data) => {
-  strokeInversionColor = data.color;
-  if (formattedComments) scheduleCanvasRebuild();
-});
-
-onPluginMessage("set-comment-limit", (data) => {
-  commentLimit = data.limit;
-  if (formattedComments) scheduleCanvasRebuild();
 });
 
 onPluginMessage("set-scroll-speed", (data) => {

@@ -85,6 +85,35 @@ test('processing instructions and DOCTYPE declarations do not create source comm
   assert.throws(() => parse('<wrapper><i><d p="1,1,25,0">bad</d></i></wrapper>'));
 });
 
+test('XML scanner ignores row-shaped markup and resumes after an unclosed row', () => {
+  for (const [root, tag, attrs] of [['packet', 'chat', 'vpos="100"'], ['i', 'd', 'p="1,1,25,0"']]) {
+    const row = `<${tag} ${attrs}>phantom</${tag}>`;
+    const doc = parse(`<${root}>
+      <![CDATA[${row}]]><?metadata ${row}?>
+      <${tag}-metadata ${attrs}>metadata</${tag}-metadata>
+      <${tag} ${attrs}>abandoned
+      <${tag} ${attrs}>a<!-- </${tag}> -->b<![CDATA[</${tag}>]]><?marker hidden?>c</${tag}>
+    </${root}>`);
+    assert.deepEqual(doc.map(c => c.text), [`ab</${tag}>c`]);
+    assert.equal(doc[0].vpos, 100);
+  }
+});
+
+test('local discovery decodes localhost file URLs and lists the filesystem root', () => {
+  const {filePathFromUrl, findDanmakuByEpisode} = require('../episode-matcher.js');
+  assert.equal(filePathFromUrl('file://localhost/Show%20%231.mp4?play#t=0'), '/Show #1.mp4');
+  assert.equal(filePathFromUrl('file://other-host/Show.mp4'), null);
+  const found = findDanmakuByEpisode('file:///Show.mp4', {
+    exists: () => false,
+    list(dir) {
+      assert.equal(dir, '/');
+      return [{filename: 'Show.xml'}];
+    },
+  });
+  assert.equal(found.xmlFiles[0].path, '/Show.xml');
+  assert.equal(found.xmlFiles[0].relativePath, 'Show.xml');
+});
+
 test('Nico XML premium is opt-in and governs native hex colors; Bilibili and DDP retain color support', () => {
   const {projectDanmaku} = require('../danmaku-document.js');
   const Engine = require('../overlay/lib/niconicomments.min.js');

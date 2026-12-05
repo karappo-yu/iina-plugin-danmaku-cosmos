@@ -1,11 +1,9 @@
 // Local danmaku discovery and episode-number matching heuristics.
 
 function filePathFromUrl(url) {
-  if (!url) return null;
-  if (url.startsWith("file://")) {
-    try { return decodeURIComponent(url.substring(7)); } catch (e) { return url.substring(7); }
-  }
-  return null;
+  const match = typeof url === 'string' && /^file:\/\/(?:localhost)?(\/[^?#]*)/i.exec(url);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch (e) { return match[1]; }
 }
 
 function extractNumberFromName(name) {
@@ -73,18 +71,13 @@ function findDanmakuByEpisode(videoUrl, fileApi) {
     if (fileApi.exists(altDir)) searchDirs.push(altDir);
   }
 
-  let exactXmlFiles = [];
-  let exactJsonFiles = [];
-  let prefixXmlFiles = [];
-  let prefixJsonFiles = [];
-  let epNumXmlFiles = [];
-  let epNumJsonFiles = [];
-  let seenPaths = Object.create(null);
+  const groups = {xml: [[], [], []], json: [[], [], []]};
+  const seenPaths = new Set();
 
   for (let d = 0; d < searchDirs.length; d++) {
     let dir = searchDirs[d];
     let items;
-    try { items = fileApi.list(dir, { includeSubDir: false }); } catch (e) { continue; }
+    try { items = fileApi.list(dir || '/', { includeSubDir: false }); } catch (e) { continue; }
     if (!items) continue;
 
     for (let j = 0; j < items.length; j++) {
@@ -92,43 +85,35 @@ function findDanmakuByEpisode(videoUrl, fileApi) {
       if (item.isDir) continue;
       let fname = item.filename;
       if (fname.charAt(0) === '.') continue;
-      let ext = fname.lastIndexOf('.') >= 0 ? fname.substring(fname.lastIndexOf('.') + 1).toLowerCase() : '';
-      if (ext !== 'json' && ext !== 'xml') continue;
+      const extStart = fname.lastIndexOf('.');
+      const ext = fname.slice(extStart + 1).toLowerCase();
+      if (extStart < 0 || (ext !== 'json' && ext !== 'xml')) continue;
 
       let filePath = dir + '/' + fname;
-      if (seenPaths[filePath]) continue;
-      seenPaths[filePath] = true;
+      if (seenPaths.has(filePath)) continue;
+      seenPaths.add(filePath);
 
       let relativePath = filePath;
       if (filePath.startsWith(videoDir + "/")) relativePath = filePath.substring(videoDir.length + 1);
 
-      let fileEpNum = extractDanmakuNumber(fname);
       let fileBaseName = fname.replace(/\.[^.]+$/, '');
       let normalizedBaseName = fileBaseName.normalize('NFC');
       let isExactMatch = normalizedBaseName === videoBaseName;
       let isPrefixMatch = !isExactMatch && normalizedBaseName.startsWith(videoBaseName);
       if (/\d$/.test(videoBaseName) && /^\d/.test(normalizedBaseName.slice(videoBaseName.length))) isPrefixMatch = false;
-      let fileInfo = {
+      const rank = isExactMatch ? 0 : isPrefixMatch ? 1 : 2;
+      if (rank === 2 && (videoEpNum === null || extractDanmakuNumber(fname) !== videoEpNum)) continue;
+      groups[ext][rank].push({
         filename: fname,
         path: filePath,
         relativePath: relativePath,
         type: ext.toUpperCase(),
-        _matchRank: (isExactMatch ? 0 : isPrefixMatch ? 4 : 8) + (d === 0 ? 0 : 2) + (ext === 'json' ? 0 : 1)
-      };
-
-      if (isExactMatch) {
-        if (ext === 'xml') exactXmlFiles.push(fileInfo); else exactJsonFiles.push(fileInfo);
-      } else if (isPrefixMatch) {
-        if (ext === 'xml') prefixXmlFiles.push(fileInfo); else prefixJsonFiles.push(fileInfo);
-      } else if (videoEpNum !== null && fileEpNum !== null && fileEpNum === videoEpNum) {
-        if (ext === 'xml') epNumXmlFiles.push(fileInfo); else epNumJsonFiles.push(fileInfo);
-      }
+        _matchRank: rank * 4 + (d === 0 ? 0 : 2) + (ext === 'json' ? 0 : 1)
+      });
     }
   }
 
-  let xmlFiles = exactXmlFiles.concat(prefixXmlFiles).concat(epNumXmlFiles);
-  let jsonFiles = exactJsonFiles.concat(prefixJsonFiles).concat(epNumJsonFiles);
-  return { xmlFiles: xmlFiles, jsonFiles: jsonFiles };
+  return {xmlFiles: groups.xml.flat(), jsonFiles: groups.json.flat()};
 }
 
 module.exports = {

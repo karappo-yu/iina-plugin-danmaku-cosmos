@@ -44,6 +44,23 @@ test('density windows are independent and owners/easy/nicoru do not consume quot
   assert.equal(project(doc, {density: 0}).filteredCount, 23);
 });
 
+test('date index preserves source order across sparse days, ties and always-visible comments', () => {
+  const row = (body, postedAt, vposMs = 1000) => ({body, postedAt, vposMs});
+  const doc = parse([
+    {fork: 'main', comments: [row('last day', '2024-03-03', 100), row('undated'), row('first day', '2024-03-01'),
+      ...Array.from({length: 150}, () => row('background', '2024-04-01'))]},
+    {fork: 'owner', comments: [row('owner', '2024-04-01')]},
+    {fork: 'easy', comments: [row('easy', '2024-04-01')]},
+  ]);
+  const first = Date.UTC(2024, 2, 1) / 86400000;
+  const sparse = project(doc, {startDay: first, endDay: first + 2});
+  assert.deepEqual(bodies(sparse), ['last day', 'undated', 'first day', 'owner', 'easy']);
+  assert.deepEqual(sparse.items.map(c => c.text), bodies(sparse));
+  const gap = project(doc, {startDay: first + 1, endDay: first + 1});
+  assert.deepEqual(bodies(gap), ['undated', 'owner', 'easy']);
+  assert.equal(project(doc, {startDay: first + 5, endDay: first + 31}).sourceTotalCount, 153);
+});
+
 test('invalid and empty comments are rejected before quotas and every count', () => {
   const doc = parse('<packet><chat vpos="1" no="1">valid</chat><chat vpos="NaN" no="9">bad</chat><chat vpos="2" no="10"></chat><chat>no time</chat></packet>');
   const result = project(doc, {density: 1});
@@ -70,6 +87,7 @@ test('projection caches conversion only and matches blocking after conversion', 
   assert.deepEqual(doc.comments.map(c => c.text), ['c0', 'c1']);
   assert.throws(() => {doc.comments[0].text = 'changed';}, TypeError);
   assert.deepEqual(bodies(project(doc)), ['c0', 'c1']);
+  assert.deepEqual(bodies(project(doc, {...settings, simplify: text => text + '!'})), ['c0!', 'c1!']);
 });
 
 for (const [name, source] of [
@@ -81,9 +99,6 @@ for (const [name, source] of [
   const settings = {forceSimplified: true, simplify() {throw new Error('Nico text must not reach the converter');}};
   assert.deepEqual(bodies(project(doc, settings)), ['繁體字幕']);
   assert.deepEqual(project(doc, settings).items.map(c => c.text), ['繁體字幕']);
-  assert.equal(doc.comments[0].simplifiedText, null);
-  doc.comments[0].simplifiedText = '以前的转换缓存';
-  assert.deepEqual(bodies(project(doc, settings)), ['繁體字幕'], 'Nico also ignores an existing converted memo');
 });
 
 for (const [name, source, hint] of [
@@ -124,5 +139,5 @@ test('eligible sources preserve owner control text while converting ordinary own
   assert.deepEqual(converted, ['繁體字幕']);
   assert.deepEqual(bodies(result), ['/command 繁體', '繁体字幕', '@置換 繁體']);
   assert.equal(result.formatted[0].mail.includes('invisible'), true);
-  assert.equal(doc.comments[0].simplifiedText, null);
+  assert.equal(doc.comments[0].text, '/command 繁體');
 });
