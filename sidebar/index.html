@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <link rel="stylesheet" href="index.css?v=67" />
+  <link rel="stylesheet" href="index.css?v=69" />
   <title>Danmaku Control</title>
 </head>
 
@@ -13,40 +13,12 @@
 
     <div class="tabbar">
       <button type="button" class="tab active" data-tab="basic" aria-controls="tab-basic" aria-pressed="true">
-        <svg viewBox="0 0 64 64">
-          <path d="M25 14L18 7M39 14L46 7" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-          <rect x="8" y="18" width="38" height="30" rx="7" fill="none" stroke="currentColor" stroke-width="3.5"/>
-          <rect x="16" y="26" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2.5"/>
-          <circle cx="19.5" cy="31" r="1.5" fill="currentColor"/>
-          <circle cx="24.5" cy="31" r="1.5" fill="currentColor"/>
-          <path d="M16 49L13 54M38 49L41 54" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-          <circle cx="47" cy="43" r="9" fill="none" stroke="currentColor" stroke-width="3.5"/>
-          <path d="M47 37V49M41 43H53M43 39L51 47M51 39L43 47" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-        </svg>
         <span data-i18n="tab_basic">基础</span>
       </button>
       <button type="button" class="tab" data-tab="advanced" aria-controls="tab-advanced" aria-pressed="false">
-        <svg viewBox="0 0 64 64">
-          <path d="M25 14L18 7M39 14L46 7" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-          <rect x="8" y="18" width="44" height="30" rx="7" fill="none" stroke="currentColor" stroke-width="3.5"/>
-          <rect x="15" y="26" width="12" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2.5"/>
-          <circle cx="18.5" cy="31" r="1.5" fill="currentColor"/>
-          <circle cx="23.5" cy="31" r="1.5" fill="currentColor"/>
-          <path d="M34 27H46" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          <circle cx="40" cy="27" r="3" fill="currentColor"/>
-          <path d="M34 34H46" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          <circle cx="44" cy="34" r="3" fill="currentColor"/>
-          <path d="M34 41H46" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
-          <circle cx="38" cy="41" r="3" fill="currentColor"/>
-          <path d="M16 49L13 54M44 49L47 54" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-        </svg>
         <span data-i18n="tab_advanced">高级</span>
       </button>
       <button type="button" class="tab" data-tab="filter" aria-controls="tab-filter" aria-pressed="false">
-        <svg viewBox="0 0 64 64">
-          <path d="M14 16H50L37 36V50L27 46V36Z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/>
-          <path d="M27 44L22 48" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/>
-        </svg>
         <span data-i18n="tab_filter">过滤</span>
       </button>
     </div>
@@ -55,14 +27,7 @@
 
       <div id="danmaku-file-list-section" class="danmaku-track-section">
         <div class="track-section-header">
-          <div class="track-section-label">
-            <svg class="track-section-icon" viewBox="0 0 16 16" aria-hidden="true">
-              <rect x="1.5" y="2.5" width="13" height="9.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.4"/>
-              <path d="M4.5 6h5M6.5 8.8h5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
-              <path d="M5 12l-1.5 2.2L7.5 12" fill="currentColor"/>
-            </svg>
-            <span class="track-section-title" data-i18n="danmaku_visible">弹幕开关</span>
-          </div>
+          <span class="track-section-title" data-i18n="danmaku_visible">弹幕开关</span>
           <input type="checkbox" role="switch" class="switch" id="toggle-danmaku" data-i18n-aria-label="danmaku_visible" checked />
         </div>
         <div id="danmaku-file-list-container"></div>
@@ -336,7 +301,7 @@
     </div>
 
   </div>
-  <script src="index.js?v=74"></script>
+  <script src="index.js?v=76"></script>
 </body>
 
 </html>

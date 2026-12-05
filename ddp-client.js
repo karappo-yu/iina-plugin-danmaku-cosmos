@@ -62,7 +62,6 @@ function projectMatches(matches) {
 }
 
 function createDdpClient({appId, appSecret, http, utils, file, console: log, parseDanmakuSource, t}) {
-  let ddpCacheDirPromise = null;
   let cacheWriteQueue = Promise.resolve();
 
   async function request(method, path, queryParams, body) {
@@ -88,8 +87,8 @@ function createDdpClient({appId, appSecret, http, utils, file, console: log, par
 
   // DDP matches the first 16 MiB's MD5 and the full file size. Use an async
   // subprocess with macOS base tools; pipefail requires bash rather than sh.
-  function calcFileHash(filePath) {
-    if (!filePath) return Promise.resolve(null);
+  async function calcFileHash(filePath) {
+    if (!filePath) return null;
     let script = 'set -e\n'
       + 'set -o pipefail\n'
       + 'f="$1"\n'
@@ -98,19 +97,12 @@ function createDdpClient({appId, appSecret, http, utils, file, console: log, par
       + 'sz=$(stat -f %z "$f")\n'
       + 'printf "%s %s\\n" "$h" "$sz"';
     try {
-      return utils.exec('/bin/bash', ['-c', script, 'ddp-hash', filePath]).then(function (result) {
-        if (!result || result.status !== 0 || !result.stdout) return null;
-        let parts = result.stdout.trim().split(/\s+/);
-        if (parts.length >= 2 && /^[0-9a-f]{32}$/.test(parts[0])) {
-          return { hash: parts[0], fileSize: parseInt(parts[1], 10) || 0 };
-        }
-        return null;
-      }).catch(function () {
-        return null;
-      });
-    } catch (e) {
-      return Promise.resolve(null);
-    }
+      const result = await utils.exec('/bin/bash', ['-c', script, 'ddp-hash', filePath]);
+      if (result?.status !== 0 || typeof result.stdout !== 'string') return null;
+      const [hash, size] = result.stdout.trim().split(/\s+/);
+      const fileSize = Number(size);
+      return /^[0-9a-f]{32}$/.test(hash) && Number.isSafeInteger(fileSize) && fileSize >= 0 ? {hash, fileSize} : null;
+    } catch (_) { return null; }
   }
 
   async function matchVideo(fileName, filePath, isCurrent) {
@@ -153,45 +145,21 @@ function createDdpClient({appId, appSecret, http, utils, file, console: log, par
     return parseDanmakuSource(comments, '', 'dandanplay');
   }
 
-  function ensureCacheDir() {
-    if (ddpCacheDirPromise) return ddpCacheDirPromise;
-    try {
-      let cacheDir = utils.resolvePath(CACHE_DIRECTORY);
-      if (!cacheDir) return Promise.resolve(null);
-      if (file.exists(cacheDir)) return Promise.resolve(cacheDir);
-      // IINA has no file.mkdir API. Await mkdir before the first cache write.
-      ddpCacheDirPromise = utils.exec('/bin/mkdir', ['-p', cacheDir]).then(function (result) {
-        return result && result.status === 0 ? cacheDir : null;
-      }).catch(function (error) {
-        log.log('[ddp] cache directory error: ' + error);
-        return null;
-      }).then(function (dir) {
-        ddpCacheDirPromise = null;
-        return dir;
-      });
-      return ddpCacheDirPromise;
-    } catch (e) {
-      return Promise.resolve(null);
-    }
-  }
-
-  function saveVideoCache(videoPath, episodeId, animeTitle, episodeTitle, comments, cachedAt) {
+  function saveVideoCache(videoPath, episodeId, animeTitle, episodeTitle, comments, cachedAt = Date.now(), fileSize) {
     if (!videoPath || !isDdpId(episodeId)) return Promise.resolve(false);
-    let content = JSON.stringify({
-      videoPath: videoPath,
-      episodeId: episodeId,
-      animeTitle: animeTitle || '',
-      episodeTitle: episodeTitle || '',
-      cachedAt: cachedAt === undefined ? Date.now() : cachedAt,
-      schemaVersion: 2,
-      comments: comments && comments.sourceType ? comments.comments : comments || []
+    const content = JSON.stringify({videoPath, episodeId, cachedAt, fileSize, schemaVersion: 2,
+      animeTitle: animeTitle || '', episodeTitle: episodeTitle || '',
+      comments: comments?.sourceType ? comments.comments : comments || [],
     });
-    cacheWriteQueue = cacheWriteQueue.then(ensureCacheDir).then(function (dir) {
-      if (!dir) return false;
+    cacheWriteQueue = cacheWriteQueue.then(async () => {
+      const directory = utils.resolvePath(CACHE_DIRECTORY);
+      if (!directory) return false;
+      // Writes share a queue and IINA atomically replaces @data files.
+      if (!file.exists(directory) && (await utils.exec('/bin/mkdir', ['-p', directory]))?.status !== 0) return false;
       if (file.write(ddpCacheFile(videoPath), content) === false) throw new Error('Cache write failed');
       return true;
-    }).catch(function (e) {
-      log.log('[ddp] saveVideoCache error: ' + e);
+    }).catch(error => {
+      log.log('[ddp] saveVideoCache error: ' + error);
       return false;
     });
     return cacheWriteQueue;
@@ -221,25 +189,7 @@ function createDdpClient({appId, appSecret, http, utils, file, console: log, par
       readCacheEntry(CACHE_DIRECTORY + ddpPathHash(videoPath) + '.json', videoPath, true);
   }
 
-  return {
-    matchVideo: matchVideo,
-    searchAnime: searchAnime,
-    getComments: getComments,
-    getBangumi: getBangumi,
-    httpError: httpError,
-    convertComments: convertComments,
-    saveVideoCache: saveVideoCache,
-    readVideoCache: readVideoCache
-  };
+  return {matchVideo, searchAnime, getComments, getBangumi, httpError, convertComments, saveVideoCache, readVideoCache};
 }
 
-module.exports = {
-  DDP_LOAD_ORIGIN: DDP_LOAD_ORIGIN,
-  ddpParseBody: ddpParseBody,
-  ddpErrStr: ddpErrStr,
-  ddpCacheFile: ddpCacheFile,
-  isDdpId: isDdpId,
-  isDdpCacheStale: isDdpCacheStale,
-  projectMatches: projectMatches,
-  createDdpClient: createDdpClient
-};
+module.exports = {DDP_LOAD_ORIGIN, ddpParseBody, ddpErrStr, ddpCacheFile, isDdpId, isDdpCacheStale, projectMatches, createDdpClient};

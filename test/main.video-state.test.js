@@ -426,7 +426,10 @@ for (const fixture of positionFixtures) {
         { text: 'scroll-only', blocked: false },
       ]);
       const message = harness.sidebarMessages.filter((item) => item.name === 'danmaku-browser-data').at(-1);
-      const sentItems = message.data.items;
+      assert.equal(message.data.total, items.length);
+      assert.equal(message.data.visible, items.filter(item => !item.blocked).length);
+      harness.emitSidebar('danmaku-browser-page-request', {listId: message.data.listId, start: 0, requestId: 1});
+      const sentItems = harness.sidebarMessages.findLast(item => item.name === 'danmaku-browser-page').data.rows;
       assert.deepEqual(sentItems.map((item) => ({ text: item.text, blocked: item.blocked })), items, 'the list receives blocked markers');
     }
     assert.equal(harness.context.danmakuCache[sourcePath].comments.length, 3, 'filtering preserves the IR');
@@ -440,7 +443,7 @@ test('CSS shadow blur persists, restores to lazy views, and rejects invalid valu
   assert.equal(h.sidebarMessages.findLast(m => m.name === 'danmaku-state').data.cssTextShadowBlur, 2);
   h.emitSidebar('set-css-text-shadow-blur', {blur: 3.5});
   assert.equal(h.preferences.get('cssTextShadowBlur'), 3.5);
-  assert.equal(h.overlayMessages.findLast(m => m.name === 'set-css-text-shadow-blur').data.blur, 3.5);
+  assert.equal(h.overlayMessages.findLast(m => m.name === 'set-danmaku-style').data.cssTextShadowBlur, 3.5);
   assert.equal(h.context.buildLoadDanmakuPayload([]).cssTextShadowBlur, 3.5);
   for (const blur of [-1, 10.5, NaN, Infinity, '2', null]) h.emitSidebar('set-css-text-shadow-blur', {blur});
   assert.equal(h.preferences.get('cssTextShadowBlur'), 3.5);
@@ -1339,8 +1342,10 @@ test('request-state only reports current sources without rescanning or replacing
   const manualPath = '/downloads/manual.xml';
   harness.setFile(manualPath, '<i><d p="2,1,25,16777215,0,0,0,0">manual comment</d></i>');
   await harness.addFromSidebar(manualPath);
-  harness.context.ddpAddToFileListAndLoad(7, 'Anime', '1', [{ t: 100, text: 'first' }], false, true);
-  harness.context.ddpAddToFileListAndLoad(8, 'Anime', '2', [{ t: 200, text: 'second' }], false, true);
+  for (const [episodeId, text] of [[7, 'first'], [8, 'second']]) {
+    const document = parseDanmakuSource([{t: (episodeId - 6) * 100, text}], '', 'dandanplay');
+    harness.context.publishDdpSource({episodeId, animeTitle: 'Anime', episodeTitle: String(episodeId - 6), document}, false);
+  }
   const before = JSON.stringify(harness.context.pluginState.danmakuFileList);
   const cacheBefore = JSON.stringify(harness.context.danmakuCache);
   const readsBefore = harness.fileReads.length;
@@ -2370,10 +2375,10 @@ test('each settings action emits one state patch and no retired state messages',
     assert.deepEqual(h.sidebarMessages.map(m => m.name), ['danmaku-state'], name);
   }
   h.sidebarMessages.length = 0;
-  h.context.setNicoJsonDurationAvailability(true);
+  h.context.commitState({nicoJsonHasDuration: true});
   assert.equal(h.sidebarMessages.length, 1);
   h.sidebarMessages.length = 0;
-  h.context.setNicoJsonDurationDiff(20);
+  h.context.commitState({nicoJsonDurationDiff: 20});
   assert.equal(h.sidebarMessages.length, 1);
   h.context.commitState({danmakuFilterStartDay: 1, danmakuFilterEndDay: 2});
   h.sidebarMessages.length = 0;
@@ -2897,7 +2902,7 @@ test('presets commit and transmit complete appearance tuples atomically', () => 
     assert.deepEqual(h.overlayMessages.map(m => m.name), ['set-danmaku-style']);
     assert.deepEqual(h.overlayMessages[0].data, {
       canvasFontScale: scale, danmakuFontFamily: '', danmakuFontWeight: weight, strokeWidth, scrollSpeed: speed,
-      cssTextShadowBlur: blur, strokeOpacity: opacity, strokeColor: '#000000', strokeInversionColor: '#ffffff'
+      cssTextShadowBlur: blur, strokeOpacity: opacity, strokeColor: '#000000', strokeInversionColor: '#ffffff', rebuild: true
     });
     assert.deepEqual(h.sidebarMessages.map(m => m.name), ['danmaku-state']);
     assert.equal(h.sidebarMessages[0].data.stylePreset, preset);
@@ -2968,10 +2973,12 @@ test('font family and weight patches preserve the other field without waiting fo
   h.emitSidebar('set-danmaku-font', {fontFamily: 'new'});
   assert.equal(h.preferences.get('danmakuFontWeight'), '800');
   assert.equal(h.preferences.get('danmakuFontFamily'), 'new');
-  assert.deepEqual(h.overlayMessages.findLast(m => m.name === 'set-danmaku-font').data, {fontFamily: 'new', fontWeight: '800'});
+  assert.deepEqual(h.overlayMessages.filter(m => m.name === 'set-danmaku-style').slice(-2).map(m => m.data),
+    [{danmakuFontWeight: '800'}, {danmakuFontFamily: 'new'}]);
   h.emitSidebar('set-danmaku-font', {fontFamily: 'newer'});
   h.emitSidebar('set-danmaku-font', {fontWeight: '600'});
-  assert.deepEqual(h.overlayMessages.findLast(m => m.name === 'set-danmaku-font').data, {fontFamily: 'newer', fontWeight: '600'});
+  assert.deepEqual(h.overlayMessages.filter(m => m.name === 'set-danmaku-style').slice(-2).map(m => m.data),
+    [{danmakuFontFamily: 'newer'}, {danmakuFontWeight: '600'}]);
   h.emitSidebar('set-danmaku-font', {fontFamily: ''});
   assert.equal(h.preferences.get('danmakuFontFamily'), '');
   assert.equal(h.preferences.get('danmakuFontWeight'), '600');
@@ -3584,4 +3591,58 @@ test('selecting a local source preserves the active search for the same video', 
   h.resolveNextHttp({statusCode: 200, data: {animes: [{animeId: 1}]}});
   await flushMicrotasks();
   assert.deepEqual(h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data.animes, [{animeId: 1}]);
+});
+
+test('sidebar reads bounded pages and receives an absolute anchor row for large lists', () => {
+  const h = createHarness(true);
+  h.readyOverlay();
+  const rows = Array.from({length: 1600}, (_, second) => '<d p="' + second + ',1,25,16777215">row ' + second + '</d>');
+  h.setFile('/videos/A.xml', '<i>' + rows.join('') + '</i>');
+  h.setVideo('file:///videos/A.mp4');
+  h.setMpv('time-pos', 1250.5);
+  h.emitSidebar('danmaku-browser-request', {});
+  const meta = () => h.sidebarMessages.findLast(message => message.name === 'danmaku-browser-data').data;
+  const {listId, total, row, pageSize} = meta();
+  assert.equal(total, 1600);
+  assert.equal(row, 1250);
+  assert.equal('items' in meta(), false);
+  assert.equal(h.sidebarMessages.some(message => message.name === 'danmaku-browser-page'), false);
+
+  h.emitSidebar('danmaku-browser-page-request', {listId, start: 1200, requestId: 1});
+  const page = h.sidebarMessages.at(-1).data;
+  assert.equal(page.rows.length, pageSize);
+  assert.equal(page.rows[0].text, 'row 1200');
+  h.emitSidebar('danmaku-browser-page-request', {listId, start: 1590, requestId: 2});
+  assert.equal(h.sidebarMessages.at(-1).data.rows.length, 10);
+
+  h.setVideo('file:///videos/B.mp4');
+  h.emitSidebar('danmaku-browser-request', {});
+  const sent = h.sidebarMessages.length;
+  h.emitSidebar('danmaku-browser-page-request', {listId, start: 0, requestId: 3});
+  assert.equal(h.sidebarMessages.length, sent);
+});
+
+
+test('network cache is reused only when a known local file size still matches', () => {
+  const url = 'file:///videos/Replacement.mp4';
+  for (const [runtimeSize, expected] of [[300, false], [100, true], [undefined, true]]) {
+    const h = createHarness(true);
+    h.setMpv('file-size', runtimeSize);
+    h.setFile(ddpCacheFile(url), JSON.stringify({videoPath: url, episodeId: 7, fileSize: 100,
+      cachedAt: Date.now(), comments: [{t: 100, text: 'cached source'}]}));
+    h.readyOverlay();
+    h.setVideo(url);
+    assert.equal(loadedComments(h.overlayMessages).length > 0, expected);
+  }
+});
+
+test('an empty network comment response has the no-comments status and leaves the cache alone', async () => {
+  const h = createHarness(true, false);
+  h.setVideo('file:///videos/Remote.mp4');
+  h.emitSidebar('dandanplay-select-episode', {episodeId: 7, animeTitle: 'Anime', episodeTitle: '1'});
+  h.resolveNextHttp({statusCode: 200, data: {}});
+  await flushMicrotasks();
+  assert.equal(h.context.pluginState.dandanplayState.status, 'error');
+  assert.match(h.context.pluginState.dandanplayState.error, /no danmaku/);
+  assert.deepEqual(h.fileWrites, []);
 });

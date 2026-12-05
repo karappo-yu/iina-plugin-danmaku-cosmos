@@ -17,22 +17,13 @@ let currentLoadId = 0;
 let latestMessageId = 0;
 let isPaused = false;
 
-let canvasOpacity = 0.8;
-let canvasFontScale = 1.0;
-let canvasNicoMode = 'css';
-let strokeColor = '#000000';
-let strokeInversionColor = '#ffffff';
-let strokeOpacity = 1;
-let strokeWidth = 0;
-let cssTextShadowBlur = 2;
-let commentLimit = 0;
-let scrollSpeed = 1.0;
-// Projection leaves fixed comments unmerged; the engine grows their counts
-// and extends overlapping display windows progressively.
-let fixedComboEnabled = false;
-let danmakuTimeOffsetSec = 0;
-let danmakuFontFamily = "";
-let danmakuFontWeight = "";
+const style = {
+  opacity: 0.8, canvasMode: 'css', canvasFontScale: 1,
+  strokeColor: '#000000', strokeInversionColor: '#ffffff', strokeOpacity: 1, strokeWidth: 0,
+  cssTextShadowBlur: 2, commentLimit: 0, scrollSpeed: 1, danmakuTimeOffsetSec: 0,
+  danmakuFontFamily: '', danmakuFontWeight: '', fixedCombo: false,
+};
+let rendererMode = style.canvasMode;
 
 let niconiComments = null;
 let domEmojiRenderer = null;
@@ -251,9 +242,9 @@ function disposeCanvasRenderer() {
     const canvas = document.getElementById('niconicomments-canvas');
     if (!canvas) return;
     // Reset the backing store independently of engine.clear(), including
-    // mode switches where canvasNicoMode already holds the new mode.
-    canvas.width = canvasNicoMode === 'css' ? 1 : canvas.width;
-    if (canvasNicoMode === 'css') canvas.height = 1;
+    // mode switches where style.canvasMode already holds the new mode.
+    canvas.width = style.canvasMode === 'css' ? 1 : canvas.width;
+    if (style.canvasMode === 'css') canvas.height = 1;
   });
 }
 
@@ -264,20 +255,20 @@ var DEFAULT_DANMAKU_FONT_STACKS = {
 };
 
 function buildDanmakuFontConfig() {
-  var weight = danmakuFontWeight ? parseInt(danmakuFontWeight, 10) : 500;
+  var weight = style.danmakuFontWeight ? parseInt(style.danmakuFontWeight, 10) : 500;
   if (isNaN(weight) || weight < 100 || weight > 900) weight = 500;
   var mk = function (type) {
     var def = DEFAULT_DANMAKU_FONT_STACKS[type];
     return {
-      font: danmakuFontFamily || def.font,
-      offset: danmakuFontFamily ? 0 : def.offset,
+      font: style.danmakuFontFamily || def.font,
+      offset: style.danmakuFontFamily ? 0 : def.offset,
       weight: weight,
     };
   };
   return {
     flash: {
-      gulim: 'normal 600 [size]px gulim, ' + (danmakuFontFamily || DEFAULT_DANMAKU_FONT_STACKS.gothic.font) + ', Arial',
-      simsun: 'normal 400 [size]px simsun, batang, "PMingLiU", MingLiU-ExtB, ' + (danmakuFontFamily || DEFAULT_DANMAKU_FONT_STACKS.mincho.font) + ', Arial',
+      gulim: 'normal 600 [size]px gulim, ' + (style.danmakuFontFamily || DEFAULT_DANMAKU_FONT_STACKS.gothic.font) + ', Arial',
+      simsun: 'normal 400 [size]px simsun, batang, "PMingLiU", MingLiU-ExtB, ' + (style.danmakuFontFamily || DEFAULT_DANMAKU_FONT_STACKS.mincho.font) + ', Arial',
     },
     html5: {
       gothic: mk('gothic'),
@@ -378,16 +369,17 @@ function updateCanvasViewport() {
   const canvasHeight = Math.max(1, Math.round(1080 * sizeScale));
   if (niconiComments) niconiComments.resize(canvasWidth, canvasHeight);
   // CSS mode receives the logical viewport separately from its backing store.
-  if (!niconiComments || canvasNicoMode === 'css') {
-    canvas.width = canvasNicoMode === 'css' ? 1 : canvasWidth;
-    canvas.height = canvasNicoMode === 'css' ? 1 : canvasHeight;
+  const css = rendererMode === 'css';
+  if (!niconiComments || css) {
+    canvas.width = css ? 1 : canvasWidth;
+    canvas.height = css ? 1 : canvasHeight;
   }
   return {width: canvasWidth, height: canvasHeight};
 }
 
 function refreshCanvasViewport() {
   updateCanvasViewport();
-  if (niconiComments && danmakuVisible) drawCanvasAtVpos((getVideoTimeSec() + danmakuTimeOffsetSec) * 100, true);
+  if (niconiComments && danmakuVisible) drawCurrent(true);
 }
 
 if (typeof window.addEventListener === 'function') {
@@ -404,13 +396,13 @@ if (typeof window.addEventListener === 'function') {
 // owner scripts, CA, legacy formatting and Canvas on their established layout.
 function shouldDeferCommentLayout(comments) {
   const minimumDeferred = Math.max(512, Math.ceil(comments.length / 2));
-  if (canvasNicoMode !== 'css' || comments.length < minimumDeferred ||
+  if (style.canvasMode !== 'css' || comments.length < minimumDeferred ||
       (formattedFileType !== 'bilibili-xml' && formattedFileType !== 'dandanplay')) return false;
 
   // The engine looks ahead about 22 s at 1x in the normal viewport. Require
   // a substantial tail beyond 30 s before trading seek work for a faster load.
-  const currentVpos = (getVideoTimeSec() + danmakuTimeOffsetSec) * 100;
-  const horizon = currentVpos + 3000 / scrollSpeed;
+  const currentVpos = renderPosition();
+  const horizon = currentVpos + 3000 / style.scrollSpeed;
   let deferred = 0;
   const ordinaryCommand = /^(?:naka|ue|shita|small|medium|big|#[0-9a-f]{6})$/i;
   for (const comment of comments) {
@@ -431,29 +423,30 @@ function initCanvasRenderer(data) {
   canvasRebuildPending = false;
   const canvas = document.getElementById('niconicomments-canvas');
   if (!canvas || typeof NiconiComments === 'undefined') throw new Error('Danmaku renderer unavailable');
-  const useCssMode = canvasNicoMode === 'css';
-  canvas.style.opacity = useCssMode ? 0 : canvasOpacity;
+  rendererMode = style.canvasMode;
+  const useCssMode = rendererMode === 'css';
+  canvas.style.opacity = useCssMode ? 0 : style.opacity;
   canvas.style.display = '';
   disposeCanvasRenderer();
   const viewportSize = updateCanvasViewport();
   niconiComments = new NiconiComments(canvas, data, {
     format: 'formatted',
-    mode: canvasNicoMode,
+    mode: style.canvasMode,
     lazy: shouldDeferCommentLayout(data),
     viewportSize: useCssMode && viewportSize ? viewportSize : undefined,
     keepCA: true,
     dedupeCA: false, // Projection owns merging; retain CA layers without deleting comments.
-    scale: canvasFontScale,
+    scale: style.canvasFontScale,
     config: {
-      contextStrokeColor: strokeColor,
-      contextStrokeInversionColor: strokeInversionColor,
-      contextStrokeOpacity: strokeOpacity,
-      contextLineWidth: { html5: strokeWidth, flash: strokeWidth },
-      cssTextShadowBlur: cssTextShadowBlur,
-      commentLimit: commentLimit > 0 ? commentLimit : undefined,
+      contextStrokeColor: style.strokeColor,
+      contextStrokeInversionColor: style.strokeInversionColor,
+      contextStrokeOpacity: style.strokeOpacity,
+      contextLineWidth: { html5: style.strokeWidth, flash: style.strokeWidth },
+      cssTextShadowBlur: style.cssTextShadowBlur,
+      commentLimit: style.commentLimit > 0 ? style.commentLimit : undefined,
       fonts: buildDanmakuFontConfig(),
-      scrollSpeed: scrollSpeed,
-      fixedCombo: fixedComboEnabled,
+      scrollSpeed: style.scrollSpeed,
+      fixedCombo: style.fixedCombo,
       nakaDedupeWindow: 0, // Projection already merges scrolling comments.
     },
   });
@@ -465,13 +458,13 @@ function initCanvasRenderer(data) {
     niconiComments.setPlaybackSpeed(playbackSpeed);
   }
   for (const [name, handler] of Object.entries(canvasEventHandlers)) niconiComments.addEventListener(name, handler);
-  drawCanvasAtVpos((getVideoTimeSec() + danmakuTimeOffsetSec) * 100, true);
+  drawCurrent(true);
   if (isPaused && useCssMode) {
     niconiComments.pauseCSS();
   }
   if (useCssMode) {
     const cssContainer = document.querySelector('[data-dm-css-container]');
-    if (cssContainer) cssContainer.style.opacity = canvasOpacity;
+    if (cssContainer) cssContainer.style.opacity = style.opacity;
   }
   notifyLoadSuccess();
 }
@@ -480,11 +473,19 @@ function shouldRunCanvasLoop() {
   return !!(niconiComments && danmakuVisible && (canvasIsPlaying || canvasForceDrawPending));
 }
 
+function renderPosition() {
+  return (getVideoTimeSec() + style.danmakuTimeOffsetSec) * 100;
+}
+
+function drawCurrent(force) {
+  drawCanvasAtVpos(renderPosition(), force);
+}
+
 function drawCanvasAtVpos(vpos, forceRendering) {
   if (!danmakuVisible || !niconiComments) return;
-  const continuousCss = canvasNicoMode === 'css' &&
+  const continuousCss = rendererMode === 'css' &&
     typeof niconiComments.needsContinuousCSSDraw === 'function' && niconiComments.needsContinuousCSSDraw();
-  const renderVpos = canvasNicoMode === 'css' && !continuousCss ? Math.floor(vpos) : vpos;
+  const renderVpos = rendererMode === 'css' && !continuousCss ? Math.floor(vpos) : vpos;
   niconiComments.drawCanvas(renderVpos, !!forceRendering);
 }
 
@@ -497,7 +498,7 @@ function canvasRenderLoop() {
     canvasForceDrawPending = false;
     canvasClearPending = false;
     if (clear) niconiComments.clear();
-    drawCanvasAtVpos((getVideoTimeSec() + danmakuTimeOffsetSec) * 100, forceRendering);
+    drawCurrent(forceRendering);
     startCanvasLoop();
   } catch (error) { reportCanvasError(error); }
 }
@@ -532,31 +533,24 @@ function requestCanvasDraw(clear) {
 
 function applyOpacityToDom() {
   const canvas = document.getElementById('niconicomments-canvas');
-  if (canvas && canvasNicoMode !== 'css') canvas.style.opacity = canvasOpacity;
+  if (canvas && rendererMode !== 'css') canvas.style.opacity = style.opacity;
   const cssContainer = document.querySelector('[data-dm-css-container]');
-  if (cssContainer) cssContainer.style.opacity = canvasOpacity;
+  if (cssContainer) cssContainer.style.opacity = style.opacity;
 }
 
-function applyOverlaySettings(data) {
-  if (data.fullscreen !== undefined) videoFullscreen = !!data.fullscreen;
-  if (data.videoAspectRatio !== undefined) {
-    const aspect = Number(data.videoAspectRatio);
-    videoAspectRatio = isFinite(aspect) && aspect > 0 ? aspect : 0;
+function patchStyle(data) {
+  const changed = new Set();
+  for (const key of Object.keys(style)) {
+    const value = data[key];
+    if (value === undefined || value === style[key]) continue;
+    if (typeof style[key] === 'number' && !Number.isFinite(value)) continue;
+    if (key === 'canvasMode' && value !== 'css' && value !== 'default') continue;
+    if (key === 'scrollSpeed' && value <= 0) continue;
+    if (key === 'cssTextShadowBlur' && (value < 0 || value > 10)) continue;
+    style[key] = value;
+    changed.add(key);
   }
-  if (data.opacity !== undefined) { canvasOpacity = data.opacity; applyOpacityToDom(); }
-  if (data.canvasFontScale !== undefined) canvasFontScale = data.canvasFontScale;
-  if (data.canvasMode !== undefined) canvasNicoMode = data.canvasMode;
-  if (data.strokeColor !== undefined) strokeColor = data.strokeColor;
-  if (data.strokeInversionColor !== undefined) strokeInversionColor = data.strokeInversionColor;
-  if (data.strokeOpacity !== undefined) strokeOpacity = data.strokeOpacity;
-  if (data.strokeWidth !== undefined) strokeWidth = data.strokeWidth;
-  if (data.cssTextShadowBlur !== undefined) cssTextShadowBlur = data.cssTextShadowBlur;
-  if (data.commentLimit !== undefined) commentLimit = data.commentLimit;
-  if (data.scrollSpeed !== undefined) scrollSpeed = data.scrollSpeed;
-  if (data.danmakuTimeOffsetSec !== undefined) danmakuTimeOffsetSec = Number(data.danmakuTimeOffsetSec) || 0;
-  if (data.danmakuFontFamily !== undefined) danmakuFontFamily = data.danmakuFontFamily || "";
-  if (data.danmakuFontWeight !== undefined) danmakuFontWeight = data.danmakuFontWeight || "";
-  if (data.fixedCombo !== undefined) fixedComboEnabled = !!data.fixedCombo;
+  return changed;
 }
 
 onPluginMessage("time-update", (data) => {
@@ -612,7 +606,9 @@ onPluginMessage("load-danmaku", (data) => {
   cancelLoadSuccess();
   currentLoadId = data.loadId;
   try {
-    applyOverlaySettings(data);
+    patchStyle(data);
+    if (data.fullscreen !== undefined) videoFullscreen = !!data.fullscreen;
+    if (data.videoAspectRatio !== undefined) videoAspectRatio = videoAspect(data.videoAspectRatio);
     if (data.playback) syncPlaybackState(data.playback);
     if (!Array.isArray(data.comments)) throw new Error('Invalid formatted comment list');
     canvasIsPlaying = !isPaused;
@@ -624,9 +620,13 @@ onPluginMessage("load-danmaku", (data) => {
 
 onPluginMessage("resize", refreshCanvasViewport);
 
+function videoAspect(value) {
+  const aspect = Number(value);
+  return Number.isFinite(aspect) && aspect > 0 ? aspect : 0;
+}
+
 onPluginMessage("set-video-aspect", (data) => {
-  const aspect = Number(data && data.aspect);
-  videoAspectRatio = isFinite(aspect) && aspect > 0 ? aspect : 0;
+  videoAspectRatio = videoAspect(data.aspect);
   if (data && data.fullscreen !== undefined) videoFullscreen = !!data.fullscreen;
   refreshCanvasViewport();
 });
@@ -700,78 +700,29 @@ onPluginMessage("toggle-danmaku", (data) => {
     startCanvasLoop();
     // Disabling cleared the renderer. Redraw now because paused playback
     // has no running loop to restore the comments.
-    drawCanvasAtVpos((getVideoTimeSec() + danmakuTimeOffsetSec) * 100, true);
+    drawCurrent(true);
   }
   if (data.enabled && Number.isSafeInteger(data.revealId)) acknowledgeReveal(data.revealId);
 });
 
-onPluginMessage("set-opacity", (data) => {
-  canvasOpacity = data.opacity;
-  applyOpacityToDom();
-});
-
-onPluginMessage("set-danmaku-style", (data) => {
-  // Keep the current renderer entirely on its old style until the replacement
-  // can use the complete new scale/font/stroke/speed tuple in its first frame.
-  applyOverlaySettings(data);
-  if (formattedComments) scheduleCanvasRebuild();
-});
-
-for (const [message, field, setting] of [
-  ['set-fontscale', 'scale', 'canvasFontScale'],
-  ['set-canvas-mode', 'mode', 'canvasMode'],
-  ['set-stroke-opacity', 'opacity', 'strokeOpacity'],
-  ['set-stroke-width', 'width', 'strokeWidth'],
-  ['set-stroke-color', 'color', 'strokeColor'],
-  ['set-stroke-inversion-color', 'color', 'strokeInversionColor'],
-  ['set-comment-limit', 'limit', 'commentLimit'],
-]) {
-  onPluginMessage(message, (data) => {
-    if (!data || data[field] === undefined) return;
-    applyOverlaySettings({[setting]: data[field]});
-    if (formattedComments) scheduleCanvasRebuild();
-  });
-}
-
-onPluginMessage("set-css-text-shadow-blur", (data) => {
-  if (!data || typeof data.blur !== 'number' || !isFinite(data.blur) || data.blur < 0 || data.blur > 10) return;
-  if (cssTextShadowBlur === data.blur) return;
-  cssTextShadowBlur = data.blur;
-  // Canvas retains the setting for a later mode switch. A CSS rebuild also
-  // regenerates repeated-emoji tiles with the new shadow, including while paused.
-  if (canvasNicoMode === 'css' && formattedComments) scheduleCanvasRebuild();
-});
-
-onPluginMessage("set-scroll-speed", ({speed}) => {
-  if (!Number.isFinite(speed) || speed <= 0) return;
-  scrollSpeed = speed;
-  // An upcoming style rebuild already consumes this value. Do not remap the
-  // old renderer's timeline while it is waiting to be replaced.
-  if (canvasRebuildPending) return;
-  if (niconiComments) {
-    if (niconiComments.setScrollSpeed(scrollSpeed)) {
-      // Playback consumes the pending layout on its next frame. Paused video
-      // has no loop, so apply the one required draw immediately.
-      if (danmakuVisible && isPaused) drawCanvasAtVpos((getVideoTimeSec() + danmakuTimeOffsetSec) * 100, false);
+onPluginMessage('set-danmaku-style', data => {
+  const changed = patchStyle(data);
+  if (changed.has('opacity')) applyOpacityToDom();
+  const layout = data.rebuild === true || [...changed].some(key =>
+    !['opacity', 'scrollSpeed', 'danmakuTimeOffsetSec', 'cssTextShadowBlur'].includes(key) ||
+    (key === 'cssTextShadowBlur' && style.canvasMode === 'css'));
+  if (layout && formattedComments) scheduleCanvasRebuild();
+  if (!niconiComments) return;
+  try {
+    if (changed.has('scrollSpeed') && !canvasRebuildPending && niconiComments.setScrollSpeed(style.scrollSpeed)) {
+      if (isPaused) drawCurrent(false);
       else startCanvasLoop();
     }
-  }
-});
-
-onPluginMessage("set-danmaku-offset", ({offset}) => {
-  if (!Number.isFinite(offset)) return;
-  danmakuTimeOffsetSec = offset;
-  if (danmakuVisible && formattedComments && niconiComments) {
-    // An offset change is a seek: clear old CSS nodes before drawing the new time.
-    niconiComments.clear();
-    drawCanvasAtVpos((getVideoTimeSec() + danmakuTimeOffsetSec) * 100, true);
-  }
-});
-
-onPluginMessage("set-danmaku-font", (data) => {
-  if (data.fontFamily !== undefined) danmakuFontFamily = data.fontFamily || "";
-  if (data.fontWeight !== undefined) danmakuFontWeight = data.fontWeight || "";
-  if (formattedComments) scheduleCanvasRebuild();
+    if (changed.has('danmakuTimeOffsetSec') && danmakuVisible) {
+      niconiComments.clear();
+      drawCurrent(true);
+    }
+  } catch (error) { reportCanvasError(error); }
 });
 
 onPluginMessage("clear-danmaku", (data) => {

@@ -97,8 +97,6 @@ function renderFileList() {
   for (const {path, filename, relativePath, type} of files) {
     const selected = fileListState.selectedPaths.includes(path);
     const item = appendElement(group, 'div', 'danmaku-file-item' + (selected ? ' selected' : ''));
-    const selector = appendElement(item, 'div', 'danmaku-file-selector');
-    if (selected) appendElement(selector, 'div', 'danmaku-file-dot');
     appendElement(item, 'span', 'danmaku-file-item-name', filename).title = relativePath || filename;
     if (type) appendElement(item, 'span', 'danmaku-file-type-tag', type);
     const error = fileListState.errorPaths[path];
@@ -347,7 +345,6 @@ function submitCustomFont() {
 }
 
 function updateFontUI() {
-  if (!fontSelect || !fontCustomInput || !fontCustomRow) return;
   let family = pendingFontFamily !== null ? pendingFontFamily : state.danmakuFontFamily;
   var key = fontCustomEmptyChoice ? 'custom' : family ? fontFamilyToPresetKey(family) : "";
   // State echoes may arrive for every keystroke. The focused field owns its
@@ -370,13 +367,12 @@ function updateUI() {
   updateCssTextShadowMode(state.useCanvasRenderer);
   strokeColorInput.value = state.strokeColor;
   strokeInversionInput.value = state.strokeInversionColor;
-  if (canvasRendererToggle) canvasRendererToggle.checked = state.useCanvasRenderer;
+  canvasRendererToggle.checked = !!state.useCanvasRenderer;
   updateForceSimplifiedUI();
-  if (danmakuAutoOffsetToggle) danmakuAutoOffsetToggle.checked = state.danmakuAutoOffset; 
-  if (danmakuAutoOffsetRow) {
-    let showAutoOffset = (state.danmakuLoaded || fileListState.selectedPaths.length > 0) && state.danmakuType === 'nico-json' && state.nicoJsonHasDuration;
-    danmakuAutoOffsetRow.style.display = showAutoOffset ? '' : 'none';
-  }
+  danmakuAutoOffsetToggle.checked = !!state.danmakuAutoOffset;
+  const showAutoOffset = (state.danmakuLoaded || fileListState.selectedPaths.length) &&
+    state.danmakuType === 'nico-json' && state.nicoJsonHasDuration;
+  danmakuAutoOffsetRow.style.display = showAutoOffset ? '' : 'none';
   updateOffsetUI();
   updateDurationDiffUI();
   updateFontUI();
@@ -385,9 +381,8 @@ function updateUI() {
 }
 
 function updateForceSimplifiedUI() {
-  if (danmakuForceSimplifiedToggle) danmakuForceSimplifiedToggle.checked = state.danmakuForceSimplified;
-  let isNico = typeof state.danmakuType === 'string' && state.danmakuType.indexOf('nico-') === 0;
-  if (danmakuForceSimplifiedRow) danmakuForceSimplifiedRow.style.display = isNico ? 'none' : '';
+  danmakuForceSimplifiedToggle.checked = !!state.danmakuForceSimplified;
+  danmakuForceSimplifiedRow.style.display = state.danmakuType?.startsWith('nico-') ? 'none' : '';
 }
 
 function updateCssTextShadowMode(useCanvas) {
@@ -396,10 +391,8 @@ function updateCssTextShadowMode(useCanvas) {
 }
 
 function syncStylePresetUI() {
-  if (!stylePresetSegmented) return;
-  var items = stylePresetSegmented.querySelectorAll(".seg-item");
-  for (var i = 0; i < items.length; i++) {
-    items[i].classList.toggle("active", items[i].dataset.preset === state.stylePreset);
+  for (const button of stylePresetSegmented.querySelectorAll('.seg-item')) {
+    button.classList.toggle('active', button.dataset.preset === state.stylePreset);
   }
 }
 
@@ -414,22 +407,12 @@ function updateFilterUI() {
 }
 
 function updateDensitySlider() {
-  if (!densitySlider || !densityValue) return;
-  var density = state.danmakuFilterDensity || 0;
-  if (densitySliderDrag.active || pendingDensityValue !== null) {
-    // Keep the captured preview while a pause is pending, including keyboard
-    // edits and interrupted drags; only the count below follows main.
-  } else if (density > 0) {
-    densitySlider.value = density;
-    densityValue.textContent = density + ' /min';
-  } else {
-    densitySlider.value = DENSITY_SLIDER_OFF;
-    densityValue.textContent = t('unlimited');
+  const density = state.danmakuFilterDensity || 0;
+  if (!densitySliderDrag.active && pendingDensityValue === null) {
+    densitySlider.value = density || DENSITY_SLIDER_OFF;
+    densityValue.textContent = density ? density + ' /min' : t('unlimited');
   }
-  if (densityCount) {
-    densityCount.textContent = state.sourceTotalCount > 0
-      ? state.filteredCount + '/' + state.sourceTotalCount : '';
-  }
+  densityCount.textContent = state.sourceTotalCount > 0 ? state.filteredCount + '/' + state.sourceTotalCount : '';
 }
 
 function getSelectedDateRange() {
@@ -517,62 +500,40 @@ toggleDanmaku.addEventListener("change", function () {
   iina.postMessage("toggle-danmaku");
 });
 
-var activeTabName = 'basic';
+let activeTabName = 'basic';
+const tabPanels = {basic: tabBasic, advanced: tabAdvanced, filter: tabFilter};
 
-if (tabButtons.length) {
-  tabButtons.forEach(function (tab) {
-    tab.addEventListener("click", function () {
-      var name = tab.dataset.tab;
-      if (name !== activeTabName) endDensityInputEdit();
-      activeTabName = name;
-      tabButtons.forEach(function (t) {
-        t.classList.toggle("active", t === tab);
-        t.setAttribute('aria-pressed', String(t === tab));
-      });
-      if (tabBasic) tabBasic.style.display = name === "basic" ? "" : "none";
-      if (tabAdvanced) tabAdvanced.style.display = name === "advanced" ? "" : "none";
-      if (tabFilter) {
-        var showFilter = name === "filter";
-        tabFilter.style.display = showFilter ? "" : "none";
-        if (showFilter) {
-          // The lazy sidebar requests its list when the Filter tab opens.
-          iina.postMessage("danmaku-browser-request", {});
-          iina.postMessage("danmaku-browser-watch", { watch: true });
-        } else {
-          iina.postMessage("danmaku-browser-watch", { watch: false });
-        }
-      }
-    });
+function watchBrowser(watch) {
+  if (watch) iina.postMessage('danmaku-browser-request', {});
+  else cancelBrowserRequest();
+  iina.postMessage('danmaku-browser-watch', {watch});
+}
+
+for (const tab of tabButtons) {
+  tab.addEventListener('click', () => {
+    const name = tab.dataset.tab;
+    if (name !== activeTabName) endDensityInputEdit();
+    activeTabName = name;
+    for (const button of tabButtons) {
+      button.classList.toggle('active', button === tab);
+      button.setAttribute('aria-pressed', String(button === tab));
+    }
+    for (const [key, panel] of Object.entries(tabPanels)) panel.style.display = key === name ? '' : 'none';
+    watchBrowser(name === 'filter' && document.visibilityState !== 'hidden');
   });
 }
 
-if (fileAddBtn) {
-  fileAddBtn.addEventListener("click", function () {
-    iina.postMessage("danmaku-file-add");
-  });
-}
-
-if (canvasRendererToggle) {
-  canvasRendererToggle.addEventListener("change", function () {
-    var useCanvas = canvasRendererToggle.checked;
-    updateCssTextShadowMode(useCanvas);
-    iina.postMessage("set-canvas-mode", { mode: useCanvas ? 'default' : 'css' });
-  });
-}
-
-if (danmakuForceSimplifiedToggle) {
-  danmakuForceSimplifiedToggle.addEventListener("change", function () {
-    var forceSimp = danmakuForceSimplifiedToggle.checked;
-    
-    iina.postMessage("set-danmaku-force-simplified", { value: forceSimp });
-  });
-}
-
-if (danmakuAutoOffsetToggle) {
-  danmakuAutoOffsetToggle.addEventListener("change", function () {
-    var on = danmakuAutoOffsetToggle.checked;
-    iina.postMessage("set-danmaku-auto-offset", { value: on });
-  });
+fileAddBtn.addEventListener('click', () => iina.postMessage('danmaku-file-add'));
+canvasRendererToggle.addEventListener('change', () => {
+  const useCanvas = canvasRendererToggle.checked;
+  updateCssTextShadowMode(useCanvas);
+  iina.postMessage('set-canvas-mode', {mode: useCanvas ? 'default' : 'css'});
+});
+for (const [toggle, name] of [
+  [danmakuForceSimplifiedToggle, 'set-danmaku-force-simplified'],
+  [danmakuAutoOffsetToggle, 'set-danmaku-auto-offset'],
+]) {
+  toggle.addEventListener('change', () => iina.postMessage(name, {value: toggle.checked}));
 }
 
 for (const [input, message] of [[strokeColorInput, 'set-stroke-color'], [strokeInversionInput, 'set-stroke-inversion-color']]) {
@@ -586,55 +547,42 @@ function clampDanmakuOffset(value) {
   return Math.max(DANMAKU_OFFSET_MIN, Math.min(DANMAKU_OFFSET_MAX, rounded));
 }
 
-if (offsetInput) {
-  offsetInput.addEventListener("change", function () {
-    var val = parseFloat(offsetInput.value);
-    if (isNaN(val)) val = 0;
-    val = clampDanmakuOffset(val);
-    offsetInput.value = val;
-    iina.postMessage("set-danmaku-offset", { offset: val });
-  });
-}
+offsetInput.addEventListener('change', () => setOffset(parseFloat(offsetInput.value) || 0));
 
-if (fontSelect) {
-  fontSelect.addEventListener("change", function () {
-    var key = fontSelect.value;
-    if (key === "custom") {
-      fontCustomEmptyChoice = !fontCustomInput.value.trim();
-      fontCustomRow.style.display = "";
-      fontCustomInput.focus();
-      var customFamily = fontCustomInput.value.trim();
-      if (customFamily) {
-        submitCustomFont();
-      }
-    } else {
-      fontCustomEmptyChoice = false;
-      fontCustomRow.style.display = "none";
-      var preset = FONT_PRESETS[key] !== undefined ? FONT_PRESETS[key] : "";
-      pendingFontFamily = preset !== state.danmakuFontFamily || pendingFontFamily !== null ? preset : null;
-      iina.postMessage("set-danmaku-font", { fontFamily: preset });
-    }
-  });
-}
+fontSelect.addEventListener('change', () => {
+  if (fontSelect.value === 'custom') {
+    fontCustomEmptyChoice = !fontCustomInput.value.trim();
+    fontCustomRow.style.display = '';
+    fontCustomInput.focus();
+    submitCustomFont();
+  } else {
+    fontCustomEmptyChoice = false;
+    fontCustomRow.style.display = 'none';
+    const fontFamily = FONT_PRESETS[fontSelect.value] ?? '';
+    pendingFontFamily = fontFamily === state.danmakuFontFamily && pendingFontFamily === null ? null : fontFamily;
+    iina.postMessage('set-danmaku-font', {fontFamily});
+  }
+});
 
-if (fontCustomInput) {
-  fontCustomInput.addEventListener('compositionstart', function () {
-    fontCustomComposing = true;
-  });
-  fontCustomInput.addEventListener('compositionend', function () {
-    fontCustomComposing = false;
-    submitCustomFont();
-    updateFontUI();
-  });
-  fontCustomInput.addEventListener("blur", function () {
-    if (fontCustomComposing) return;
-    if (!fontCustomEmptyChoice) submitCustomFont();
-    updateFontUI();
-  });
-  fontCustomInput.addEventListener("input", function (event) {
-    if (event.isComposing || fontCustomComposing) return;
-    submitCustomFont();
-  });
+fontCustomInput.addEventListener('compositionstart', () => { fontCustomComposing = true; });
+fontCustomInput.addEventListener('compositionend', () => {
+  fontCustomComposing = false;
+  submitCustomFont();
+  updateFontUI();
+});
+fontCustomInput.addEventListener('blur', () => {
+  if (fontCustomComposing) return;
+  submitCustomFont();
+  updateFontUI();
+});
+fontCustomInput.addEventListener('input', event => {
+  if (!event.isComposing && !fontCustomComposing) submitCustomFont();
+});
+
+function setOffset(value) {
+  const offset = clampDanmakuOffset(value);
+  offsetInput.value = offset;
+  iina.postMessage('set-danmaku-offset', {offset});
 }
 
 // Every input is a new intent, even when a preset restored another value.
@@ -659,15 +607,10 @@ function bindLiveRangePost(slider, message, field, readValue) {
   });
 }
 
-if (stylePresetSegmented) {
-  stylePresetSegmented.addEventListener("click", function (e) {
-    var item = e.target && e.target.closest ? e.target.closest(".seg-item") : null;
-    if (!item) return;
-    var presetName = item.dataset.preset;
-    if (!presetName) return;
-    iina.postMessage("set-style-preset", { preset: presetName });
-  });
-}
+stylePresetSegmented.addEventListener('click', event => {
+  const preset = event.target.closest('.seg-item')?.dataset.preset;
+  if (preset) iina.postMessage('set-style-preset', {preset});
+});
 
 let filterDragMode = null;
 let filterDragStartX = 0;
@@ -760,11 +703,8 @@ document.addEventListener("keydown", function (e) {
   // must not also adjust the time offset.
   if ((key === 'a' || key === 'd') && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
-    var current = parseFloat(offsetInput && offsetInput.value) || 0;
-    var step = (offsetInput && parseFloat(offsetInput.step)) || 0.5;
-    var offset = clampDanmakuOffset(current + (key === 'a' ? -step : step));
-    if (offsetInput) offsetInput.value = offset;
-    iina.postMessage("set-danmaku-offset", { offset: offset });
+    const step = parseFloat(offsetInput.step) || 0.5;
+    setOffset((parseFloat(offsetInput.value) || 0) + (key === 'a' ? -step : step));
   }
 });
 
@@ -877,12 +817,9 @@ onPluginMessage("danmaku-file-list", function (data) {
   if (sourceRevision !== undefined && !(data.sourceRevision >= sourceRevision)) return;
   if (data.sourceRevision !== sourceRevision || fileListState.selectedPaths[0] !== selectedPaths[0]) {
     sourceRevision = data.sourceRevision;
-    clearTimeout(browserPendingList?.timer);
-    browserPendingList = null;
-    browserRefreshNeeded = true;
-    browserVpos = null;
+    browserAnchor = -1;
     browserFollowLive = true;
-    replaceBrowserItems([]);
+    clearBrowserListing();
     endDensityInputEdit();
     if (filterTimer) clearTimeout(filterTimer);
     filterTimer = null;
@@ -1108,19 +1045,20 @@ onPluginMessage('dandanplay-bangumi-result', function ({searchId, bangumiId, ani
 });
 
 // Virtualize the projected timeline and follow playback with the current row at the bottom.
-var BROWSER_ROW_H = 26;
-var browserVpos = null; // Centiseconds, including the danmaku offset.
-var browserFollowLive = true;
-var browserRenderedSourceKey = '';
-var totalEl = document.getElementById("danmaku-browser-total");
-
-var browserList = {
-  el: document.getElementById("danmaku-browser-list-all"),
-  items: [],
-  rowNodes: new Map()
+const BROWSER_ROW_H = 26;
+let browserAnchor = -1;
+let browserFollowLive = true;
+let browserProgramScrollTop = -1;
+const totalEl = document.getElementById('danmaku-browser-total');
+const browserList = {
+  el: document.getElementById('danmaku-browser-list-all'),
+  rowNodes: new Map(), total: 0, id: 0, start: 0, rows: [],
 };
-browserList.spacerEl = browserList.el.querySelector(".danmaku-browser-spacer");
-browserList.emptyEl = browserList.el.querySelector(".danmaku-browser-empty");
+const browserSpacer = browserList.el.querySelector('.danmaku-browser-spacer');
+const browserEmpty = browserList.el.querySelector('.danmaku-browser-empty');
+let browserRequestId = 0;
+let browserRequest = null;
+let browserRequestedListing = 0;
 
 function browserFmtTime(vpos) {
   var sec = Math.floor(Math.abs(vpos || 0) / 100);
@@ -1129,17 +1067,6 @@ function browserFmtTime(vpos) {
   var s = sec % 60;
   var p = function (n) { return n < 10 ? "0" + n : String(n); };
   return (vpos < 0 && sec > 0 ? '-' : '') + (h > 0 ? h + ':' : '') + p(m) + ':' + p(s);
-}
-
-// Return the last row at or before the playback position, including gaps between comments.
-function browserRowForVpos(vpos, items) {
-  var lo = 0, hi = items.length - 1, ans = -1;
-  while (lo <= hi) {
-    var mid = (lo + hi) >> 1;
-    if (items[mid].t <= vpos) { ans = mid; lo = mid + 1; }
-    else hi = mid - 1;
-  }
-  return ans;
 }
 
 // Make embedded timestamps seekable while keeping the remaining text selectable.
@@ -1174,238 +1101,160 @@ function bindBrowserSeek(element, vpos, revision) {
   });
 }
 
-// Clamp the virtual window after projections shrink the list.
-function browserRenderList(list) {
-  if (!list || !list.el) return;
-  var items = list.items;
-  var total = items.length;
-  list.spacerEl.style.height = (total * BROWSER_ROW_H) + "px";
-  if (total === 0) {
-    list.rowNodes.forEach(function (el) { el.remove(); });
-    list.rowNodes.clear();
-    list.emptyEl.style.display = "";
-    return;
-  }
-  list.emptyEl.style.display = "none";
-  var rawScrollTop = list.el.scrollTop;
-  var viewH = list.el.clientHeight;
-  var maxScroll = Math.max(0, total * BROWSER_ROW_H - viewH);
-  var scrollTop = Math.min(rawScrollTop, maxScroll);
-  var first = Math.max(0, Math.floor(scrollTop / BROWSER_ROW_H) - 8);
-  var last = Math.min(total - 1, Math.ceil((scrollTop + viewH) / BROWSER_ROW_H) + 8);
-  if (first > last) {
-    first = 0;
-    last = Math.min(total - 1, Math.ceil(viewH / BROWSER_ROW_H) + 8);
-  }
-  list.rowNodes.forEach(function (el, row) {
-    if (row < first || row > last) { el.remove(); list.rowNodes.delete(row); }
-  });
-  for (var row = first; row <= last; row++) {
-    var node = list.rowNodes.get(row);
-    if (node) continue;
-    var item = items[row];
-    var div = document.createElement("div");
-    div.className = "danmaku-browser-row" + (item.blocked ? " blocked" : "") + (item.owner ? " owner" : "");
-    div.style.top = (row * BROWSER_ROW_H) + "px";
-    var time = document.createElement("span");
-    time.className = "danmaku-browser-time";
-    time.textContent = browserFmtTime(item.t);
-    // Main converts the danmaku position back to video time using the offset.
-    bindBrowserSeek(time, item.t, list.revision);
-    var text = document.createElement("span");
-    text.className = "danmaku-browser-text";
-    browserRenderTextWithLinks(item.text, text, list.revision);
-    div.appendChild(time);
-    div.appendChild(text);
-    list.spacerEl.appendChild(div);
-    list.rowNodes.set(row, div);
-  }
+function browserActive() {
+  return activeTabName === 'filter' && document.visibilityState !== 'hidden' && browserVisToggle.checked;
 }
 
-function browserUpdateTotal() {
-  if (!totalEl) return;
-  let n = 0;
-  for (let i = 0; i < browserList.items.length; i++) {
-    if (!browserList.items[i].blocked) n++;
+function cancelBrowserRequest() {
+  clearTimeout(browserRequest?.timer);
+  browserRequest = null;
+}
+
+function requestBrowserPage(first, retry = true) {
+  if (browserRequest || !browserActive()) return;
+  const {id: listId, total, pageSize} = browserList;
+  const start = Math.min(Math.max(0, first - 64), Math.max(0, total - pageSize));
+  const requestId = ++browserRequestId;
+  const timer = setTimeout(() => {
+    if (browserRequest?.requestId !== requestId) return;
+    browserRequest = null;
+    if (retry) browserRenderList(false);
+  }, 800);
+  browserRequest = {requestId, start, timer};
+  iina.postMessage('danmaku-browser-page-request', {listId, start, requestId});
+}
+
+function browserRenderList(retry = true) {
+  const {el, total, rows, start, rowNodes} = browserList;
+  const height = el.clientHeight;
+  if (!total || !height) return;
+  const top = Math.max(0, Math.min(el.scrollTop, total * BROWSER_ROW_H - height));
+  const first = Math.max(0, Math.floor(top / BROWSER_ROW_H) - 8);
+  const end = Math.min(total, Math.ceil((top + height) / BROWSER_ROW_H) + 8);
+  if (first < start || end > start + rows.length) requestBrowserPage(first, retry);
+
+  for (const [row, node] of rowNodes) {
+    if (row < first || row >= end) { node.remove(); rowNodes.delete(row); }
   }
-  totalEl.textContent = browserList.items.length > 0 ? "(" + n.toLocaleString() + ")" : "";
+  for (let row = first; row < end; row++) {
+    const item = rows[row - start];
+    if (!item || typeof item.text !== 'string' || !Number.isFinite(item.t) || rowNodes.has(row)) continue;
+    const node = appendElement(browserSpacer, 'div',
+      'danmaku-browser-row' + (item.blocked ? ' blocked' : '') + (item._owner ? ' owner' : ''));
+    node.style.top = row * BROWSER_ROW_H + 'px';
+    const time = appendElement(node, 'span', 'danmaku-browser-time', browserFmtTime(item.t));
+    bindBrowserSeek(time, item.t, sourceRevision);
+    browserRenderTextWithLinks(item.text, appendElement(node, 'span', 'danmaku-browser-text'), sourceRevision);
+    rowNodes.set(row, node);
+  }
 }
 
 function browserUpdateLiveUI() {
-  var btn = document.getElementById("danmaku-browser-follow-btn");
-  if (btn) btn.style.display = (browserFollowLive || browserList.items.length === 0) ? "none" : "";
+  browserFollowBtn.style.display = browserFollowLive || !browserList.total ? 'none' : '';
 }
 
 function browserFollowToLive() {
-  var list = browserList;
-  if (list.items.length === 0 || browserVpos === null) return;
-  var anchorRow = browserRowForVpos(browserVpos, list.items);
-  var viewH = list.el.clientHeight;
-  var target = Math.max(0, (anchorRow + 1) * BROWSER_ROW_H - viewH);
-  browserProgramScrollTop = target;
-  list.el.scrollTop = target;
-  browserRenderList(list);
+  const {el, total} = browserList;
+  if (!total) return;
+  browserProgramScrollTop = Math.max(0, (browserAnchor + 1) * BROWSER_ROW_H - el.clientHeight);
+  el.scrollTop = browserProgramScrollTop;
+  browserRenderList();
 }
 
-let browserListId = 0;
-let browserPendingList = null;
-let browserRefreshNeeded = true;
-var browserLastRefreshRequest = 0;
-
-// Throttle IPC-triggered retries. An expired transfer already waited for its deadline.
-function requestBrowserDataRefresh(expired = false) {
-  if (activeTabName !== 'filter' || document.visibilityState === 'hidden' || !browserVisToggle?.checked) return;
-  var now = Date.now();
-  if (!expired && now - browserLastRefreshRequest < 1500) return;
-  browserLastRefreshRequest = now;
-  iina.postMessage("danmaku-browser-request", {});
-  iina.postMessage("danmaku-browser-watch", { watch: true });
-}
-
-onPluginMessage("danmaku-browser-data", function (data) {
-  if (!data || !Array.isArray(data.items)) return;
-  // Untagged payloads represent a complete, single-chunk list.
-  const {listId, sourceRevision: revision, chunkIndex = 0, done = true, total} = data;
-  const source = revision ?? (fileListState.selectedPaths[0] || '');
-  if (revision !== undefined && revision !== sourceRevision) return;
-  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || typeof done !== 'boolean') return;
-  if (total !== undefined && (!Number.isSafeInteger(total) || total < data.items.length)) return;
-  if (listId === undefined && (chunkIndex !== 0 || !done)) return;
-  if (listId !== undefined && (!Number.isSafeInteger(listId) || listId < browserListId)) return;
-  if (chunkIndex === 0 && (listId === undefined || listId > browserListId)) {
-    if (browserPendingList) clearTimeout(browserPendingList.timer);
-    browserListId = listId ?? browserListId;
-    const pending = {listId, items: [], next: 0, source, timer: null, total, received: 0};
-    browserPendingList = pending;
-    if (!done) pending.timer = setTimeout(function () {
-      if (browserPendingList !== pending) return;
-      browserPendingList = null;
-      browserRefreshNeeded = true;
-      requestBrowserDataRefresh(true);
-    }, 2000);
-  }
-  const pending = browserPendingList;
-  if (!pending || listId !== pending.listId || chunkIndex !== pending.next) {
-    if (listId > browserListId || (pending && listId === pending.listId && chunkIndex > pending.next)) {
-      browserRefreshNeeded = true;
-      requestBrowserDataRefresh();
-    }
-    return;
-  }
-  pending.received += data.items.length;
-  if (pending.total !== total || (total !== undefined && (pending.received > total || done !== (pending.received === total)))) {
-    clearTimeout(pending.timer);
-    browserPendingList = null;
-    browserRefreshNeeded = true;
-    requestBrowserDataRefresh();
-    return;
-  }
-  pending.next++;
-  for (const item of data.items) {
-    if (!item || !Number.isFinite(item.t) || typeof item.text !== 'string' || !item.text) continue;
-    pending.items.push({t: item.t, text: item.text, blocked: !!item.blocked, owner: !!item._owner});
-  }
-  if (!done) return;
-  clearTimeout(pending.timer);
-  browserPendingList = null;
-  browserRefreshNeeded = false;
-  replaceBrowserItems(pending.items, revision);
-  if (browserRenderedSourceKey !== pending.source) {
-    browserRenderedSourceKey = pending.source;
-    // Ignore deferred scroll adjustments after another list replaces this one.
-    setTimeout(function () {
-      if (browserList.items !== pending.items) return;
-      browserFollowLive = true;
-      browserUpdateLiveUI();
-      browserFollowToLive();
-    }, 0);
-  }
-});
-
-function replaceBrowserItems(items, revision) {
-  browserList.items = items;
-  browserList.revision = revision;
-  browserList.rowNodes.forEach(function (el) { el.remove(); });
+function resetBrowserRows() {
+  cancelBrowserRequest();
+  browserList.rows = [];
+  browserSpacer.innerHTML = '';
   browserList.rowNodes.clear();
-  var maxScroll = Math.max(0, browserList.items.length * BROWSER_ROW_H - browserList.el.clientHeight);
-  if (browserList.el.scrollTop > maxScroll) {
-    browserProgramScrollTop = maxScroll;
-    browserList.el.scrollTop = maxScroll;
-  }
-  browserRenderList(browserList);
-  browserUpdateTotal();
+}
+
+function clearBrowserListing() {
+  resetBrowserRows();
+  browserList.total = 0;
+  browserSpacer.style.height = '0px';
+  browserEmpty.style.display = '';
+  totalEl.textContent = '';
   browserUpdateLiveUI();
 }
 
-onPluginMessage("danmaku-visible-time", function (data) {
-  if (data.sourceRevision !== undefined && data.sourceRevision !== sourceRevision) return;
-  if (!Number.isFinite(data.time)) return;
-  var vpos = Math.round((data.time + (Number.isFinite(data.offset) ? data.offset : 0)) * 100);
-  browserVpos = vpos;
-  if (!browserVisToggle || !browserVisToggle.checked) return;
-  if (browserRefreshNeeded && !browserPendingList) requestBrowserDataRefresh();
-  browserUpdateLiveUI();
+onPluginMessage('danmaku-browser-data', ({listId, sourceRevision: revision, total, visible, pageSize, row}) => {
+  if (revision !== sourceRevision || !Number.isSafeInteger(listId) || listId < browserList.id ||
+      !Number.isSafeInteger(total) || total < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1 ||
+      !Number.isSafeInteger(visible) || visible < 0 || visible > total) return;
+  if (listId !== browserList.id) {
+    resetBrowserRows();
+    Object.assign(browserList, {id: listId, total, pageSize});
+    browserSpacer.style.height = total * BROWSER_ROW_H + 'px';
+    browserEmpty.style.display = total ? 'none' : '';
+    totalEl.textContent = total ? '(' + visible.toLocaleString() + ')' : '';
+    browserProgramScrollTop = browserList.el.scrollTop;
+    browserUpdateLiveUI();
+  }
+  browserAnchor = Number.isSafeInteger(row) && row >= -1 && row < total ? row : -1;
   if (browserFollowLive) browserFollowToLive();
+  else browserRenderList();
 });
 
-var browserProgramScrollTop = -1; // Distinguish programmatic scrolling from user input.
+onPluginMessage('danmaku-browser-page', ({listId, sourceRevision: revision, requestId, start, rows}) => {
+  if (revision !== sourceRevision || listId !== browserList.id || !browserRequest ||
+      requestId !== browserRequest.requestId || start !== browserRequest.start || !Array.isArray(rows) ||
+      rows.length !== Math.min(browserList.pageSize, browserList.total - start)) return;
+  cancelBrowserRequest();
+  browserList.rows = rows;
+  browserList.start = start;
+  browserRenderList();
+});
 
-browserList.el.addEventListener("scroll", function () {
-  if (browserProgramScrollTop >= 0 && Math.abs(browserList.el.scrollTop - browserProgramScrollTop) < 1) {
-    // Keep the target until the user scrolls away: one scroll can emit multiple events.
-    browserRenderList(browserList);
-    return;
+onPluginMessage('danmaku-visible-time', ({sourceRevision: revision, listId, row}) => {
+  if (revision !== sourceRevision) return;
+  // A newer anchor can reveal a lost listing message even on paused video.
+  if (Number.isSafeInteger(listId) && listId > browserList.id && listId > browserRequestedListing && browserActive()) {
+    browserRequestedListing = listId;
+    iina.postMessage('danmaku-browser-request', {});
   }
-  browserProgramScrollTop = -1;
-  if (browserFollowLive) {
+  if (listId !== browserList.id || !Number.isSafeInteger(row) || row < -1 || row >= browserList.total) return;
+  browserAnchor = row;
+  if (browserActive() && browserFollowLive) browserFollowToLive();
+});
+
+browserList.el.addEventListener('scroll', () => {
+  if (Math.abs(browserList.el.scrollTop - browserProgramScrollTop) >= 1) {
+    browserProgramScrollTop = -1;
     browserFollowLive = false;
     browserUpdateLiveUI();
   }
-  browserRenderList(browserList);
+  browserRenderList();
 });
 
-var browserFollowBtn = document.getElementById("danmaku-browser-follow-btn");
-if (browserFollowBtn) {
-  browserFollowBtn.addEventListener("click", function () {
-    browserFollowLive = true;
-    browserUpdateLiveUI();
-    browserFollowToLive();
-  });
-}
-
-// Reset main's watch state when the sidebar opens on the Basic tab.
-iina.postMessage("danmaku-browser-watch", { watch: false });
-
-// Closing the sidebar on the Filter tab sends no tab switch; pause the
-// playback-time push while hidden and resume it when shown again.
-document.addEventListener("visibilitychange", function () {
-  if (document.visibilityState === 'hidden') endDensityInputEdit();
-  if (activeTabName !== 'filter') return;
-  if (document.visibilityState === 'hidden') {
-    iina.postMessage("danmaku-browser-watch", { watch: false });
-  } else if (document.visibilityState === 'visible') {
-    iina.postMessage("danmaku-browser-request", {});
-    iina.postMessage("danmaku-browser-watch", { watch: true });
-  }
+const browserFollowBtn = document.getElementById('danmaku-browser-follow-btn');
+browserFollowBtn.addEventListener('click', () => {
+  browserFollowLive = true;
+  browserUpdateLiveUI();
+  browserFollowToLive();
 });
 
-var browserVisToggle = document.getElementById("danmaku-browser-vis-toggle");
-var browserListWrap = document.querySelector(".danmaku-browser-list-wrap");
+watchBrowser(false);
+document.addEventListener('visibilitychange', () => {
+  const visible = document.visibilityState === 'visible';
+  if (!visible) endDensityInputEdit();
+  if (activeTabName === 'filter') watchBrowser(visible);
+});
 
-function applyBrowserVis(v) {
-  if (browserListWrap) browserListWrap.style.display = v ? "" : "none";
-  if (browserVisToggle) browserVisToggle.checked = !!v;
-  if (totalEl) totalEl.style.display = v ? "" : "none";
+const browserVisToggle = document.getElementById('danmaku-browser-vis-toggle');
+const browserListWrap = document.querySelector('.danmaku-browser-list-wrap');
+
+function applyBrowserVis(visible) {
+  if (browserListWrap) browserListWrap.style.display = visible ? '' : 'none';
+  browserVisToggle.checked = visible;
+  totalEl.style.display = visible ? '' : 'none';
 }
-if (browserVisToggle) {
-  browserVisToggle.addEventListener("change", function () {
-    var v = browserVisToggle.checked;
-    applyBrowserVis(v);
-    const data = {visible: v};
-    if (v && browserRefreshNeeded && !browserPendingList) data.refresh = true;
-    iina.postMessage("danmaku-browser-vis-set", data);
-  });
-}
+
+browserVisToggle.addEventListener('change', () => {
+  const visible = browserVisToggle.checked;
+  applyBrowserVis(visible);
+  if (!visible) cancelBrowserRequest();
+  iina.postMessage('danmaku-browser-vis-set', visible ? {visible, refresh: true} : {visible});
+});
 
 var blocklistToggle = document.getElementById("danmaku-blocklist-toggle");
 var blocklistPanel = document.getElementById("danmaku-blocklist-panel");
@@ -1415,37 +1264,20 @@ var blocklistInvalid = [];
 let blocklistEdit = null;
 
 function renderBlocklist() {
-  if (!blocklistList || blocklistEdit) return;
-  if (blocklistPanel && blocklistToggle) blocklistPanel.style.display = blocklistToggle.checked ? '' : 'none';
+  if (blocklistEdit) return;
+  blocklistPanel.style.display = blocklistToggle.checked ? '' : 'none';
   blocklistList.innerHTML = '';
-  for (var i = 0; i < blocklistWords.length; i++) {
-    var item = document.createElement("div");
-    var invalid = blocklistInvalid.indexOf(blocklistWords[i]) !== -1;
-    item.className = "danmaku-blocklist-item" + (invalid ? " invalid" : "");
-    var label = document.createElement("span");
-    label.className = "danmaku-blocklist-item-text";
-    label.textContent = blocklistWords[i];
+  for (const word of blocklistWords) {
+    const invalid = blocklistInvalid.includes(word);
+    const item = appendElement(blocklistList, 'div', 'danmaku-blocklist-item' + (invalid ? ' invalid' : ''));
+    const label = appendElement(item, 'span', 'danmaku-blocklist-item-text', word);
     if (invalid) label.title = t('blocklist_invalid');
-    var x = document.createElement("button");
-    x.className = "danmaku-blocklist-item-x";
-    x.textContent = "\u00d7";
-    x.title = t('blocklist_remove');
-    x.setAttribute("data-clickable", "");
-    (function (word) {
-      x.addEventListener("click", function () {
-        iina.postMessage("danmaku-blocklist-remove", { word: word }); // Values stay stable across list updates.
-      });
-    })(blocklistWords[i]);
-    item.appendChild(label);
-    item.appendChild(x);
-    blocklistList.appendChild(item);
+    const remove = appendElement(item, 'button', 'danmaku-blocklist-item-x', '×');
+    remove.title = t('blocklist_remove');
+    remove.addEventListener('click', () => iina.postMessage('danmaku-blocklist-remove', {word}));
   }
-  var addItem = document.createElement("div");
-  addItem.className = "danmaku-blocklist-item danmaku-blocklist-add-item";
-  addItem.textContent = "+ " + t('blocklist_add');
-  addItem.setAttribute("data-clickable", "");
-  addItem.addEventListener("click", blocklistStartAdd);
-  blocklistList.appendChild(addItem);
+  const add = appendElement(blocklistList, 'div', 'danmaku-blocklist-item danmaku-blocklist-add-item', '+ ' + t('blocklist_add'));
+  add.addEventListener('click', blocklistStartAdd);
 }
 
 function blocklistStartAdd() {
@@ -1492,97 +1324,70 @@ function blocklistStartAdd() {
   inp.focus();
 }
 
-function applyBlocklistState(state) {
-  if (!state) return;
-  if (typeof state.enabled === 'boolean') {
-    if (blocklistToggle) blocklistToggle.checked = state.enabled;
-    if (blocklistPanel) blocklistPanel.style.display = state.enabled || blocklistEdit ? "" : "none";
+function applyBlocklistState(data) {
+  if (typeof data.enabled === 'boolean') {
+    blocklistToggle.checked = data.enabled;
+    blocklistPanel.style.display = data.enabled || blocklistEdit ? '' : 'none';
   }
-  if (Array.isArray(state.words)) {
-    blocklistWords = state.words.slice();
-    blocklistInvalid = Array.isArray(state.invalid) ? state.invalid.slice() : [];
+  if (Array.isArray(data.words)) {
+    blocklistWords = data.words;
+    blocklistInvalid = data.invalid || [];
     renderBlocklist();
   }
 }
 
-if (blocklistToggle) {
-  blocklistToggle.addEventListener("change", function () {
-    var on = blocklistToggle.checked;
-    if (blocklistPanel) blocklistPanel.style.display = on ? "" : "none";
-    iina.postMessage("danmaku-blocklist-set-enabled", { enabled: on });
-  });
-}
+blocklistToggle.addEventListener('change', () => {
+  const enabled = blocklistToggle.checked;
+  blocklistPanel.style.display = enabled ? '' : 'none';
+  iina.postMessage('danmaku-blocklist-set-enabled', {enabled});
+});
 
+const positionToggles = {danmakuBlockTopEnabled: blockTopToggle, danmakuBlockBottomEnabled: blockBottomToggle};
 function applyPositionFilterState(data) {
-  if (!data) return;
-  if (typeof data.danmakuBlockTopEnabled === 'boolean' && blockTopToggle) {
-    blockTopToggle.checked = data.danmakuBlockTopEnabled;
-  }
-  if (typeof data.danmakuBlockBottomEnabled === 'boolean' && blockBottomToggle) {
-    blockBottomToggle.checked = data.danmakuBlockBottomEnabled;
+  for (const [key, toggle] of Object.entries(positionToggles)) {
+    if (typeof data[key] === 'boolean') toggle.checked = data[key];
   }
 }
 
-if (blockTopToggle) {
-  blockTopToggle.addEventListener("change", function () {
-    iina.postMessage("danmaku-position-filter-set", { danmakuBlockTopEnabled: blockTopToggle.checked });
+for (const [key, toggle] of Object.entries(positionToggles)) {
+  toggle.addEventListener('change', () => iina.postMessage('danmaku-position-filter-set', {[key]: toggle.checked}));
+}
+
+const dedupeToggle = document.getElementById('danmaku-dedupe-toggle');
+const dedupeRow = document.getElementById('danmaku-dedupe-row');
+const dedupeButtons = document.getElementById('danmaku-dedupe-segmented').querySelectorAll('.seg-item');
+let dedupeWindowTimer;
+
+function applyDedupeState(data) {
+  if (typeof data.enabled === 'boolean') {
+    dedupeToggle.checked = data.enabled;
+    dedupeRow.style.display = data.enabled ? '' : 'none';
+  }
+  if (typeof data.window === 'number') {
+    for (const button of dedupeButtons) button.classList.toggle('active', Number(button.dataset.window) === data.window);
+  }
+}
+
+dedupeToggle.addEventListener('change', () => {
+  const enabled = dedupeToggle.checked;
+  applyDedupeState({enabled});
+  iina.postMessage('danmaku-dedupe-set', {enabled});
+});
+
+for (const button of dedupeButtons) {
+  button.addEventListener('click', () => {
+    const seconds = Number(button.dataset.window);
+    applyDedupeState({window: seconds});
+    clearTimeout(dedupeWindowTimer);
+    dedupeWindowTimer = setTimeout(() => iina.postMessage('danmaku-dedupe-set', {window: seconds}), 300);
   });
-}
-if (blockBottomToggle) {
-  blockBottomToggle.addEventListener("change", function () {
-    iina.postMessage("danmaku-position-filter-set", { danmakuBlockBottomEnabled: blockBottomToggle.checked });
-  });
-}
-
-var dedupeToggle = document.getElementById("danmaku-dedupe-toggle");
-var dedupeRow = document.getElementById("danmaku-dedupe-row");
-var dedupeSegmented = document.getElementById("danmaku-dedupe-segmented");
-var dedupeSegItems = dedupeSegmented ? dedupeSegmented.querySelectorAll(".seg-item") : [];
-var dedupeWindowTimer = null;
-
-function applyDedupeState(state) {
-  if (!state) return;
-  if (typeof state.enabled === 'boolean') {
-    if (dedupeToggle) dedupeToggle.checked = state.enabled;
-    if (dedupeRow) dedupeRow.style.display = state.enabled ? "" : "none";
-  }
-  if (typeof state.window === 'number') {
-    for (var i = 0; i < dedupeSegItems.length; i++) {
-      dedupeSegItems[i].classList.toggle("active", dedupeSegItems[i].dataset.window === String(state.window));
-    }
-  }
-}
-
-if (dedupeToggle && dedupeSegmented) {
-  dedupeToggle.addEventListener("change", function () {
-    var on = dedupeToggle.checked;
-    if (dedupeRow) dedupeRow.style.display = on ? "" : "none";
-    iina.postMessage("danmaku-dedupe-set", { enabled: on });
-  });
-  // Debounce clicks because changing the window reprojects and reloads the comments.
-  for (var i = 0; i < dedupeSegItems.length; i++) {
-    (function (btn) {
-      btn.addEventListener("click", function () {
-        var w = parseFloat(btn.dataset.window);
-        if (!isFinite(w)) return;
-        for (var j = 0; j < dedupeSegItems.length; j++) {
-          dedupeSegItems[j].classList.toggle("active", dedupeSegItems[j] === btn);
-        }
-        if (dedupeWindowTimer) clearTimeout(dedupeWindowTimer);
-        dedupeWindowTimer = setTimeout(function () {
-          dedupeWindowTimer = null;
-          iina.postMessage("danmaku-dedupe-set", { window: w });
-        }, 300);
-      });
-    })(dedupeSegItems[i]);
-  }
 }
 
 // Keep virtualization filled when the sidebar height changes, including while paused.
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(function () {
-    if (browserFollowLive && browserVpos !== null) browserFollowToLive();
-    else browserRenderList(browserList);
+    if (browserFollowLive) browserFollowToLive();
+    else browserRenderList();
   }).observe(browserList.el);
 }
 

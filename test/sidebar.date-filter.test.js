@@ -557,85 +557,105 @@ test('browser timestamps format inset positions before video start', () => {
 
 function createBrowserListHarness() {
   const h = createSidebar();
-  const list = h.context.browserList;
+  const list = vm.runInContext('browserList', h.context);
   list.el.clientHeight = 200;
   list.el.scrollTop = 0;
-  return {...h,
-    toggle: h.elements.get('danmaku-browser-vis-toggle'),
-    labels: () => Array.from(list.items, item => item.text),
-    requests: () => h.messages.filter(m => m.name === 'danmaku-browser-request').length,
-    chunk(listId, chunkIndex, done, text) {
-      h.emit('danmaku-browser-data', {listId, chunkIndex, done, items: [{t: chunkIndex * 100, text}]});
+  const toggle = h.elements.get('danmaku-browser-vis-toggle');
+  toggle.checked = true;
+  h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
+  return {...h, list, toggle,
+    labels: () => Array.from(list.rowNodes.values(), node => node.children[1].textContent),
+    requests: () => h.messages.filter(m => m.name === 'danmaku-browser-page-request'),
+    listing(listId, total, sourceRevision, row = -1) {
+      h.emit('danmaku-browser-data', {listId, sourceRevision, total, visible: total, pageSize: 256, row});
+    },
+    answer(request, text, sourceRevision) {
+      h.emit('danmaku-browser-page', {...request.data, sourceRevision,
+        rows: text.map((text, index) => ({text, t: (request.data.start + index) * 100}))});
     },
   };
 }
 
-test('the browser list commits only complete revisions and ignores delayed chunks', () => {
+test('the browser requests only the window around its viewport and rejects delayed revisions', () => {
   const h = createBrowserListHarness();
-  const {chunk, labels, requests} = h;
-  chunk(1, 0, true, 'visible');
-  chunk(2, 0, false, 'older first');
-  chunk(3, 0, false, 'newer first');
-  chunk(2, 1, true, 'older last');
-  chunk(3, 2, true, 'missing middle');
-  assert.deepEqual(labels(), ['visible']);
-  chunk(3, 1, false, 'newer second');
-  chunk(3, 2, true, 'newer last');
-  chunk(2, 0, true, 'delayed stream');
-  assert.deepEqual(labels(), ['newer first', 'newer second', 'newer last']);
-
-  h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
-  h.toggle.checked = true;
-  const previous = requests();
-  chunk(4, 0, false, 'incomplete');
-  h.flush();
-  assert.equal(requests(), previous + 1);
-  assert.deepEqual(labels(), ['newer first', 'newer second', 'newer last']);
+  h.listing(1, 1000);
+  const old = h.requests().at(-1);
+  assert.equal(old.data.start, 0);
+  h.listing(2, 1000, undefined, 900);
+  const current = h.requests().at(-1);
+  assert.equal(current.data.listId, 2);
+  assert.equal(current.data.start, 744);
+  h.answer(old, Array.from({length: 256}, () => 'obsolete'));
+  assert.deepEqual(h.labels(), []);
+  h.answer(current, Array.from({length: 256}, (_, index) => 'row ' + (744 + index)));
+  assert.ok(h.labels().includes('row 900'));
+  h.listing(1, 10);
+  assert.equal(h.list.total, 1000);
 });
 
-test('reopening a hidden browser list recovers a discarded revision without a time update', () => {
+test('reopening a hidden browser list recovers a discarded page without a time update', () => {
   const h = createBrowserListHarness();
-  h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
-  h.toggle.checked = true;
-  h.chunk(1, 0, true, 'complete');
-  h.chunk(2, 0, false, 'incomplete');
+  h.listing(1, 3);
+  const abandoned = h.requests().at(-1);
   h.toggle.checked = false;
   h.toggle.fire('change');
-  const previous = h.requests();
   h.flush();
-  assert.equal(h.requests(), previous);
-  assert.deepEqual(h.labels(), ['complete']);
-
+  assert.equal(h.requests().length, 1);
+  h.answer(abandoned, ['old 1', 'old 2', 'old 3']);
+  assert.deepEqual(h.labels(), []);
   h.toggle.checked = true;
   h.toggle.fire('change');
   assert.deepEqual({...h.messages.at(-1).data}, {visible: true, refresh: true});
-  assert.deepEqual(h.labels(), ['complete']);
-  h.chunk(3, 0, true, 'recovered');
-  assert.deepEqual(h.labels(), ['recovered']);
-
-  h.toggle.checked = false;
-  h.toggle.fire('change');
-  h.toggle.checked = true;
-  h.toggle.fire('change');
-  assert.deepEqual({...h.messages.at(-1).data}, {visible: true}, 'a completed revision clears the recovery request');
+  h.listing(1, 3);
+  const retry = h.requests().at(-1);
+  assert.notEqual(retry.data.requestId, abandoned.data.requestId);
+  h.answer(retry, ['1', '2', '3']);
+  assert.deepEqual(h.labels(), ['1', '2', '3']);
 });
 
-test('a gap in a visible browser list requests recovery before the transfer times out', () => {
+test('truncated pages are rejected and the missing window is retried once', () => {
   const h = createBrowserListHarness();
-  h.tabs.find(tab => tab.dataset.tab === 'filter').fire('click');
-  h.toggle.checked = true;
-  h.chunk(1, 0, true, 'complete');
-  h.chunk(2, 0, false, 'first');
-  const previous = h.requests();
-  h.chunk(2, 2, true, 'gap');
-  assert.equal(h.requests(), previous + 1);
-  assert.deepEqual(h.labels(), ['complete']);
-  h.chunk(2, 2, true, 'duplicate');
-  assert.equal(h.requests(), previous + 1, 'repeated gaps are throttled');
-  h.chunk(3, 0, true, 'recovered');
+  h.listing(1, 3);
+  h.answer(h.requests().at(-1), ['truncated']);
+  assert.deepEqual(h.labels(), []);
   h.flush();
-  assert.equal(h.requests(), previous + 1, 'a completed revision cancels the prior timeout');
-  assert.deepEqual(h.labels(), ['recovered']);
+  assert.equal(h.requests().length, 2);
+  h.flush();
+  assert.equal(h.requests().length, 2, 'a persistent gap stops the retry timer');
+  h.listing(1, 3);
+  h.answer(h.requests().at(-1), ['first', 'second', 'last']);
+  h.flush();
+  assert.equal(h.requests().length, 3);
+  assert.deepEqual(h.labels(), ['first', 'second', 'last']);
+});
+
+test('a newer playback anchor recovers a lost overview without duplicating requests', () => {
+  const h = createBrowserListHarness();
+  h.listing(1, 0);
+  const requests = () => h.messages.filter(message => message.name === 'danmaku-browser-request').length;
+  const before = requests();
+  for (let i = 0; i < 3; i++) h.emit('danmaku-visible-time', {listId: 2, row: 5});
+  assert.equal(requests(), before + 1);
+  h.listing(2, 100, undefined, 5);
+  assert.equal(h.requests().length, 1);
+});
+
+test('fast manual scrolling queues one page and requests the latest viewport on reply', () => {
+  const h = createBrowserListHarness();
+  h.listing(1, 2000);
+  const beginning = h.requests().at(-1);
+  h.list.el.scrollTop = 40_000;
+  h.list.el.fire('scroll');
+  h.list.el.scrollTop = 45_000;
+  h.list.el.fire('scroll');
+  assert.equal(h.requests().length, 1);
+  const textFor = request => Array.from({length: 256}, (_, index) => 'row ' + (request.data.start + index));
+  h.answer(beginning, textFor(beginning));
+  const latest = h.requests().at(-1);
+  assert.equal(h.requests().length, 2);
+  assert.equal(latest.data.start, 1658);
+  h.answer(latest, textFor(latest));
+  assert.ok(h.labels().includes('row 1730'));
 });
 
 test('style preset buttons unhighlight when stylePreset becomes custom', () => {
@@ -942,23 +962,19 @@ test('interrupted density edits allow the next standalone change', () => {
 
 test('changing source discards incomplete timeline data and scopes row seeks', () => {
   const h = createBrowserListHarness();
-  function chunk(sourceRevision, listId, chunkIndex, done, total, text) {
-    h.emit('danmaku-browser-data', {sourceRevision, listId, chunkIndex, done, total, items: [{t: 0, text}]});
-  }
   h.emit('danmaku-file-list', {sourceRevision: 1, selectedPaths: ['/shared.xml']});
-  chunk(1, 1, 0, true, 1, 'first video');
-  chunk(1, 2, 0, false, 2, 'pending');
-  assert.deepEqual(h.labels(), ['first video']);
+  h.listing(1, 1, 1);
+  h.answer(h.requests().at(-1), ['first video'], 1);
+  h.listing(2, 2, 1);
+  const pending = h.requests().at(-1);
   h.emit('danmaku-file-list', {sourceRevision: 2, selectedPaths: ['/shared.xml']});
-  chunk(1, 2, 1, true, 2, 'delayed');
-  chunk(1, 3, 0, true, 1, 'old refresh');
+  h.answer(pending, ['delayed', 'page'], 1);
+  h.listing(3, 1, 1);
   assert.deepEqual(h.labels(), []);
-  chunk(2, 4, 0, true, 2, 'truncated');
-  assert.deepEqual(h.labels(), []);
-  chunk(2, 5, 0, true, 1, 'new');
+  h.listing(4, 1, 2);
+  h.answer(h.requests().at(-1), ['new'], 2);
   assert.deepEqual(h.labels(), ['new']);
-  const row = h.context.browserList.rowNodes.get(0);
-  row.children[0].fire('click');
+  h.list.rowNodes.get(0).children[0].fire('click');
   assert.deepEqual({...h.messages.at(-1).data}, {sourceRevision: 2, vpos: 0});
 });
 

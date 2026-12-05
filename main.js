@@ -140,8 +140,6 @@ function syncPreferencesSoon() {
 
 let pendingLoadNotice = null;
 var currentVideoUrl = null;
-// Target video of the last renderer load; only a matching loadId reply confirms success.
-var loadedDanmakuVideoUrl = null;
 // A URL can be reloaded; generations reject asynchronous replies from the previous load.
 var danmakuLoadGeneration = 0;
 let awaitingFileLoaded = false;
@@ -164,9 +162,7 @@ let videoSeekInProgress = false;
 let previewPausedSeek = false;
 let ddpBangumiGeneration = 0;
 var timePosListenerID = null;
-var windowScaleListenerID = null;
-var speedListenerID = null;
-let cachePauseListenerID = null;
+const overlayObservers = new Map();
 let overlayPausedForCache = false;
 
 pluginState.currentDanmakuStatus = {
@@ -182,7 +178,7 @@ pluginState.danmakuFileList = {
 
 var danmakuCache = Object.create(null);
 
-pluginState.nicoJsonDateInfo = emptyNicoJsonDateInfo();
+pluginState.nicoJsonDateInfo = danmakuDocument.emptyDateInfo();
 // Video duration minus source duration; null means no mismatch was found.
 pluginState.nicoJsonDurationDiff = null;
 pluginState.nicoJsonHasDuration = false;
@@ -250,21 +246,9 @@ function commitState(patch, notify) {
   if ('danmakuBlocklist' in changed) rebuildBlockRegexes();
   if (persist) syncPreferencesSoon();
   if (overlayReady) {
-    const atomicStyle = 'stylePreset' in patch && styleChanged;
-    if (atomicStyle) {
-      const style = {};
-      for (const key of stylePresetFields) style[key] = pluginState[key];
-      overlayPostMessage('set-danmaku-style', style);
-    }
-    for (const [key, value] of Object.entries(changed)) {
-      if (atomicStyle && stylePresetFields.includes(key)) continue;
-      const binding = overlayStateBindings[key];
-      if (binding) overlayPostMessage(binding[1], {[binding[2]]: value});
-    }
-    if ('danmakuTimeOffsetSec' in changed) overlayPostMessage('set-danmaku-offset', {offset: pluginState.danmakuTimeOffsetSec});
-    if (!atomicStyle && ('danmakuFontFamily' in changed || 'danmakuFontWeight' in changed)) overlayPostMessage('set-danmaku-font', {
-      fontFamily: pluginState.danmakuFontFamily, fontWeight: pluginState.danmakuFontWeight
-    });
+    const rebuild = 'stylePreset' in patch && styleChanged;
+    const appearance = renderOptions(rebuild ? pluginState : changed, rebuild ? stylePresetFields : renderOptionKeys);
+    if (Object.keys(appearance).length) overlayPostMessage('set-danmaku-style', rebuild ? {...appearance, rebuild} : appearance);
   }
   if (notify === false) return;
   const payload = sidebarState(changed);
@@ -341,14 +325,9 @@ function applyDanmakuFont(fontFamily, fontWeight) {
 }
 
 function findDanmakuFileByPath(path) {
-  var groups = [pluginState.danmakuFileList.xmlFiles, pluginState.danmakuFileList.jsonFiles];
-  for (var g = 0; g < groups.length; g++) {
-    var files = groups[g] || [];
-    for (var i = 0; i < files.length; i++) {
-      if (files[i].path === path) return files[i];
-    }
-  }
-  return null;
+  const {xmlFiles, jsonFiles} = pluginState.danmakuFileList;
+  const matches = file => file.path === path;
+  return xmlFiles.find(matches) || jsonFiles.find(matches);
 }
 
 function updateDanmakuStatus(status) {
@@ -357,27 +336,9 @@ function updateDanmakuStatus(status) {
   commitState({currentDanmakuStatus: status});
 }
 
-function danmakuNotFound() {
-  updateDanmakuStatus({ fileType: null, isLoaded: false });
-}
-
-function emptyNicoJsonDateInfo() {
-  return danmakuDocument.emptyDateInfo();
-}
-
 function formatSecondsShort(sec) {
   var n = Math.round(sec * 10) / 10;
   return (n % 1 === 0) ? String(Math.round(n)) : String(n);
-}
-
-function setNicoJsonDurationDiff(diff) {
-  if (pluginState.nicoJsonDurationDiff === diff) return;
-  commitState({nicoJsonDurationDiff: diff});
-}
-
-function setNicoJsonDurationAvailability(hasDuration) {
-  if (pluginState.nicoJsonHasDuration === hasDuration) return;
-  commitState({nicoJsonHasDuration: hasDuration});
 }
 
 // Source duration has whole-second precision, so differences below one second are ignored.
@@ -388,7 +349,7 @@ function runDurationCompare(danmakuDuration) {
   if (!videoDuration || !isFinite(videoDuration) || videoDuration <= 0) return false;
   var diff = videoDuration - danmakuDuration;
   if (Math.abs(diff) < 1) return true;
-  setNicoJsonDurationDiff(diff);
+  commitState({nicoJsonDurationDiff: diff});
   var offset = Math.round(-diff * 10) / 10;
   if (pluginState.danmakuAutoOffset) {
     var applied = clampDanmakuOffset(offset);
@@ -401,9 +362,8 @@ function runDurationCompare(danmakuDuration) {
 }
 
 function checkNicoJsonDuration(doc) {
-  setNicoJsonDurationDiff(null);
-  var danmakuDuration = doc.durationSec;
-  setNicoJsonDurationAvailability(danmakuDuration !== null);
+  const danmakuDuration = doc.durationSec;
+  commitState({nicoJsonDurationDiff: null, nicoJsonHasDuration: danmakuDuration !== null});
   if (danmakuDuration === null) return;
   if (runDurationCompare(danmakuDuration)) return;
   // mpv duration may be unavailable at file-loaded; retry only for the same source and video.
@@ -443,34 +403,33 @@ function sendDanmakuFilterInfo() {
   });
 }
 
+const renderOptionKeys = [...Object.keys(overlayStateBindings), 'danmakuTimeOffsetSec', 'danmakuFontFamily', 'danmakuFontWeight'];
+const renderOptionNames = {currentCanvasMode: 'canvasMode', canvasOpacity: 'opacity'};
+
+function renderOptions(state, keys = renderOptionKeys) {
+  const options = {};
+  for (const key of keys) {
+    if (key in state) options[renderOptionNames[key] || key] = state[key];
+  }
+  return options;
+}
+
 function buildLoadDanmakuPayload(comments) {
   resetOverlayTimeUpdates();
   return {
+    ...renderOptions(pluginState),
     loadId: ++overlayLoadId,
     playback: playbackSnapshot(),
     fileType: pluginState.currentDanmakuStatus.fileType,
-    comments: comments,
-    canvasMode: pluginState.currentCanvasMode,
+    comments,
     videoAspectRatio: getVideoAspectRatio(),
-    fullscreen: !!(core.window && core.window.fullscreen),
-    opacity: pluginState.canvasOpacity,
-    canvasFontScale: pluginState.canvasFontScale,
-    strokeColor: pluginState.strokeColor,
-    strokeInversionColor: pluginState.strokeInversionColor,
-    strokeOpacity: pluginState.strokeOpacity,
-    strokeWidth: pluginState.strokeWidth,
-    cssTextShadowBlur: pluginState.cssTextShadowBlur,
-    commentLimit: pluginState.commentLimit,
-    scrollSpeed: pluginState.scrollSpeed,
-    danmakuTimeOffsetSec: pluginState.danmakuTimeOffsetSec,
-    danmakuFontFamily: pluginState.danmakuFontFamily,
-    danmakuFontWeight: pluginState.danmakuFontWeight,
+    fullscreen: !!core.window?.fullscreen,
     fixedCombo: pluginState.danmakuDedupeEnabled,
   };
 }
 
 function resetNicoJsonFilterState(extra) {
-  commitState(Object.assign({nicoJsonDateInfo: emptyNicoJsonDateInfo(), nicoJsonDurationDiff: null,
+  commitState(Object.assign({nicoJsonDateInfo: danmakuDocument.emptyDateInfo(), nicoJsonDurationDiff: null,
     nicoJsonHasDuration: false, danmakuFilterStartDay: null, danmakuFilterEndDay: null}, extra));
 }
 
@@ -763,42 +722,68 @@ function getEffectiveContent(path) {
   return projection ? projection.formatted : [];
 }
 
+const EMPTY_BROWSER_LIST = [];
 function buildDanmakuBrowserList() {
-  let projection = getCurrentProjection();
-  return projection ? projection.items : [];
+  return getCurrentProjection()?.items || EMPTY_BROWSER_LIST;
 }
 
-let browserListId = 0;
-function sendDanmakuBrowserData(items) {
-  const CHUNK = 2000;
-  const listId = ++browserListId;
-  const total = items.length;
-  for (let index = 0; index < Math.max(1, Math.ceil(total / CHUNK)); index++) {
-    sidebarPostMessage("danmaku-browser-data", {
-      items: items.slice(index * CHUNK, (index + 1) * CHUNK), listId, sourceRevision, total,
-      chunkIndex: index, done: (index + 1) * CHUNK >= total
-    });
-  }
-  pushBrowserTime(mpv.getNumber('time-pos'), true);
-}
+const BROWSER_PAGE_SIZE = 256;
+let browserListing = {id: 0, revision: -1, items: EMPTY_BROWSER_LIST};
+let browserDataPending = false;
 
-function pushBrowserTime(timeSec, force) {
-  if (typeof timeSec !== 'number' || !isFinite(timeSec)) return;
-  var now = Date.now();
-  if (!force && now - lastBrowserTimeSent < 300) return;
-  lastBrowserTimeSent = now;
-  sidebarPostMessage("danmaku-visible-time", {time: timeSec, offset: pluginState.danmakuTimeOffsetSec, sourceRevision});
-}
-
-var browserDataPending = false; // Defer list construction and delivery until the list is shown.
-
-function notifyBrowserDataChanged() {
-  if (!danmakuBrowserWatch) return;
+function sendDanmakuBrowserData() {
   if (!pluginState.danmakuBrowserVisible) {
     browserDataPending = true;
     return;
   }
-  sendDanmakuBrowserData(buildDanmakuBrowserList());
+  browserDataPending = false;
+  const items = buildDanmakuBrowserList();
+  if (browserListing.items !== items || browserListing.revision !== sourceRevision) {
+    const visible = items.reduce((count, item) => count + !item.blocked, 0);
+    browserListing = {id: browserListing.id + 1, revision: sourceRevision, items, visible};
+  }
+  const {id: listId, visible} = browserListing;
+  const time = mpv.getNumber('time-pos');
+  sidebarPostMessage('danmaku-browser-data', {
+    listId, sourceRevision, visible, total: items.length, pageSize: BROWSER_PAGE_SIZE, row: browserRowAt(time),
+  });
+  pushBrowserTime(time, true);
+}
+
+function sendBrowserPage({listId, start, requestId}) {
+  const {id, revision, items} = browserListing;
+  if (!pluginState.danmakuBrowserVisible || id !== listId || revision !== sourceRevision ||
+      !Number.isSafeInteger(start) || start < 0 || start >= items.length ||
+      !Number.isSafeInteger(requestId) || requestId < 1) return;
+  const rows = items.slice(start, start + BROWSER_PAGE_SIZE);
+  sidebarPostMessage('danmaku-browser-page', {listId, sourceRevision, start, requestId, rows});
+}
+
+function browserRowAt(time) {
+  const vpos = Math.round((time + pluginState.danmakuTimeOffsetSec) * 100);
+  const {items} = browserListing;
+  let lo = 0, hi = browserListing.revision === sourceRevision ? items.length : 0;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (items[mid].t <= vpos) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
+
+function pushBrowserTime(time, force) {
+  if (!Number.isFinite(time)) return;
+  const now = Date.now();
+  if (!force && now - lastBrowserTimeSent < 300) return;
+  lastBrowserTimeSent = now;
+  sidebarPostMessage('danmaku-visible-time', {
+    time, offset: pluginState.danmakuTimeOffsetSec, listId: browserListing.id, sourceRevision, row: browserRowAt(time),
+  });
+}
+
+function notifyBrowserDataChanged() {
+  if (browserListing.revision !== sourceRevision) browserListing.items = EMPTY_BROWSER_LIST;
+  if (danmakuBrowserWatch) sendDanmakuBrowserData();
 }
 
 function sameFormattedComments(a, b) {
@@ -827,7 +812,6 @@ function sendCurrentDanmaku(force) {
   lastOverlayProjection = {doc: doc, comments: comments, fixedCombo: pluginState.danmakuDedupeEnabled};
   updateDanmakuStatus({fileType: pluginState.currentDanmakuStatus.fileType, isLoaded: false});
   overlayPostMessage('load-danmaku', buildLoadDanmakuPayload(comments));
-  loadedDanmakuVideoUrl = currentVideoUrl;
   return true;
 }
 
@@ -918,29 +902,23 @@ function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGeneration 
   });
 }
 
-function ddpUpsertFileListEntry(episodeId, animeTitle, episodeTitle, converted, fresh) {
-  var virtualPath = 'dandanplay://' + episodeId;
-  var displayName = (animeTitle || 'DanDanPlay') + ' - ' + (episodeTitle || '') + (fresh ? '' : t('cache_stale')) + ' 🌐';
-  let doc = converted && converted.sourceType ? converted : parseDanmakuSource(converted, virtualPath, 'dandanplay');
-  danmakuCache[virtualPath] = Object.freeze(Object.assign({}, doc, {path: virtualPath}));
-
-  let files = pluginState.danmakuFileList.jsonFiles;
-  let existing = files.find(function (entry) { return entry.path === virtualPath; });
-  let next = existing ? files.map(function (entry) {
-    return entry === existing ? Object.assign({}, entry, {filename: displayName}) : entry;
-  }) : files.concat({path: virtualPath, filename: displayName, relativePath: 'DanDanPlay #' + episodeId, type: 'DDP'});
-  commitState({danmakuFileList: Object.assign({}, pluginState.danmakuFileList, {jsonFiles: next})}, false);
-  return virtualPath;
+function registerDdpSource({episodeId, animeTitle, episodeTitle, document, stale}) {
+  const path = 'dandanplay://' + episodeId;
+  const filename = (animeTitle || 'DanDanPlay') + ' - ' + (episodeTitle || '') + (stale ? t('cache_stale') : '') + ' 🌐';
+  const files = pluginState.danmakuFileList;
+  const entry = {path, filename, relativePath: 'DanDanPlay #' + episodeId, type: 'DDP'};
+  const index = files.jsonFiles.findIndex(candidate => candidate.path === path);
+  const jsonFiles = files.jsonFiles.slice();
+  jsonFiles[index < 0 ? jsonFiles.length : index] = entry;
+  danmakuCache[path] = Object.freeze({...document, path});
+  commitState({danmakuFileList: {...files, jsonFiles}}, false);
+  return path;
 }
 
-function ddpAddToFileListAndLoad(episodeId, animeTitle, episodeTitle, converted, forceLoad, fresh) {
-  var virtualPath = ddpUpsertFileListEntry(episodeId, animeTitle, episodeTitle, converted, fresh);
-  if (forceLoad) {
-    // Share source activation, readiness queuing and enable handling with local files.
-    loadDanmakuFile(virtualPath, { enableDanmaku: true, loadedMessageKey: 'network_loaded' });
-  } else {
-    sendDanmakuFileList();
-  }
+function publishDdpSource(entry, activate) {
+  const path = registerDdpSource(entry);
+  if (activate) loadDanmakuFile(path, {enableDanmaku: true, loadedMessageKey: 'network_loaded'});
+  else sendDanmakuFileList();
 }
 
 function ddpLoadComments(episodeId, animeTitle, episodeTitle, forceLoad, origin = DDP_LOAD_ORIGIN.AUTO, loadGeneration = danmakuLoadGeneration) {
@@ -962,17 +940,17 @@ function ddpLoadComments(episodeId, animeTitle, episodeTitle, forceLoad, origin 
       const error = ddpHttpError(res, data);
       return finishDdpFailure(error, error);
     }
-    const converted = Array.isArray(data.comments) && ddpConvertComments(data.comments);
-    if (!converted || converted.comments.length === 0) return finishDdpFailure(t('ddp_no_comments'), t('ddp_no_comments'));
+    const document = Array.isArray(data.comments) ? ddpConvertComments(data.comments) : null;
+    if (!document?.comments.length) return finishDdpFailure(t('ddp_no_comments'), t('ddp_no_comments'));
 
-    let cachedAt = Date.now();
-    currentDdpCache = {episodeId: episodeId, animeTitle: animeTitle, episodeTitle: episodeTitle,
-      cachedAt: cachedAt, stale: false, document: converted};
-    ddpSaveVideoCache(videoUrl, episodeId, animeTitle, episodeTitle, converted, cachedAt);
+    const cachedAt = Date.now();
+    const fileSize = currentLocalVideoSize();
+    currentDdpCache = {episodeId, animeTitle, episodeTitle, cachedAt, stale: false, document, fileSize};
+    ddpSaveVideoCache(videoUrl, episodeId, animeTitle, episodeTitle, document, cachedAt, fileSize);
 
     commitDdpState({status: 'loaded'});
     ddpSyncState();
-    ddpAddToFileListAndLoad(episodeId, animeTitle, episodeTitle, converted, forceLoad, true);
+    publishDdpSource(currentDdpCache, forceLoad);
   }).catch(function(err) {
     if (isCurrent()) finishDdpFailure(ddpErrStr(err), t('ddp_load_failed'));
   });
@@ -1009,22 +987,28 @@ function ddpFallbackToLocal(allowStale) {
   if (loadFirstLocalDanmaku()) return;
   let cached = getCurrentDdpCache();
   if (cached && (!cached.stale || allowStale)) {
-    ddpAddToFileListAndLoad(cached.episodeId, cached.animeTitle, cached.episodeTitle, cached.document, true, !cached.stale);
+    publishDdpSource(cached, true);
   }
+}
+
+function currentLocalVideoSize() {
+  if (!filePathFromUrl(currentVideoUrl)) return undefined;
+  const size = mpv.getNumber('file-size');
+  return Number.isSafeInteger(size) && size > 0 ? size : undefined;
 }
 
 function getCurrentDdpCache() {
   if (currentDdpCache === undefined) {
-    let stored = ddpReadVideoCache(currentVideoUrl);
-    currentDdpCache = stored && stored.document.comments.length ? stored : null;
+    const stored = ddpReadVideoCache(currentVideoUrl);
+    const size = currentLocalVideoSize();
+    const mismatch = size !== undefined && Number.isSafeInteger(stored?.fileSize) && stored.fileSize !== size;
+    currentDdpCache = stored?.document.comments.length && !mismatch ? stored : null;
   }
   if (currentDdpCache) {
     let stale = ddpClientModule.isDdpCacheStale(currentDdpCache.cachedAt);
     if (stale !== currentDdpCache.stale) {
       currentDdpCache.stale = stale;
-      ddpUpsertFileListEntry(currentDdpCache.episodeId, currentDdpCache.animeTitle, currentDdpCache.episodeTitle,
-        currentDdpCache.document, !stale);
-      sendDanmakuFileList();
+      publishDdpSource(currentDdpCache, false);
     }
   }
   return currentDdpCache;
@@ -1077,34 +1061,47 @@ function hideOverlayForUser() {
   overlay.hide();
 }
 
-function beginVideoReset(resetOffset, skipOverlayClear) {
-  if (videoDiscoveryTimer !== null) clearTimeout(videoDiscoveryTimer);
-  videoDiscoveryTimer = null;
+function invalidateOverlay() {
   overlayLoadId += 1;
-  danmakuLoadGeneration += 1;
-  sourceRevision += 1;
   overlayAwaitingVideoRender = true;
   cancelOverlayReveal();
   overlay.setOpacity(0);
-  videoSeekInProgress = false;
-  previewPausedSeek = false;
-  danmakuCache = Object.create(null);
-  currentDdpCache = undefined;
-  projectionCache = null;
   lastOverlayProjection = null;
-  currentVideoUrl = null;
   syncPlaybackObservers();
+}
+
+function clearSource(keepFiles = false) {
+  sourceRevision += 1;
+  projectionCache = null;
   pendingLoadNotice = null;
-  loadedDanmakuVideoUrl = null;
-  ddpSearchGeneration += 1;
-  ddpBangumiGeneration += 1;
-  ddpResetState();
-  resetNicoJsonFilterState({currentDanmakuStatus: {fileType: null, isLoaded: false},
-    danmakuFileList: {xmlFiles: [], jsonFiles: [], selectedPaths: []}});
-  if (resetOffset !== false) applyDanmakuOffset(0);
+  resetNicoJsonFilterState({
+    currentDanmakuStatus: {fileType: null, isLoaded: false},
+    danmakuFileList: keepFiles ? {...pluginState.danmakuFileList, selectedPaths: []}
+      : {xmlFiles: [], jsonFiles: [], selectedPaths: []},
+  });
+}
+
+function reportSource() {
   sendDanmakuFileList();
   sendDanmakuFilterInfo();
   notifyBrowserDataChanged();
+}
+
+function beginVideoReset(resetOffset, skipOverlayClear) {
+  if (videoDiscoveryTimer !== null) clearTimeout(videoDiscoveryTimer);
+  videoDiscoveryTimer = null;
+  danmakuLoadGeneration += 1;
+  currentVideoUrl = null;
+  videoSeekInProgress = previewPausedSeek = false;
+  danmakuCache = Object.create(null);
+  currentDdpCache = undefined;
+  invalidateOverlay();
+  ddpSearchGeneration += 1;
+  ddpBangumiGeneration += 1;
+  ddpResetState();
+  clearSource();
+  if (resetOffset !== false) applyDanmakuOffset(0);
+  reportSource();
   if (overlayReady && !skipOverlayClear) overlayPostMessage('clear-danmaku', {clearId: overlayLoadId});
 }
 
@@ -1129,7 +1126,7 @@ function loadDanmakuForVideo(url, resetOffset) {
       let status = pluginState.dandanplayState.status;
       if (status === 'error' || status === 'matched' || status === 'no-match') ddpFallbackToLocal(status === 'error');
     }
-    if (overlayReady && loadedDanmakuVideoUrl !== currentVideoUrl) overlayPostMessage('toggle-danmaku', toggleSnapshot());
+    if (overlayReady && !lastOverlayProjection) overlayPostMessage('toggle-danmaku', toggleSnapshot());
     syncPlaybackObservers();
   }, 0);
 }
@@ -1155,12 +1152,10 @@ function discoverDanmakuForVideo(url, loadGeneration, activate) {
 
   let cached = getCurrentDdpCache();
   if (cached && current.selectedPaths[0] !== 'dandanplay://' + cached.episodeId) {
-    ddpUpsertFileListEntry(cached.episodeId, cached.animeTitle, cached.episodeTitle, cached.document, !cached.stale);
+    registerDdpSource(cached);
   }
 
-  sendDanmakuFileList();
-  sendDanmakuFilterInfo();
-  notifyBrowserDataChanged();
+  reportSource();
 
   if (activate !== false) autoLoadDiscoveredDanmaku(url, loadGeneration);
 }
@@ -1170,26 +1165,25 @@ function autoLoadDiscoveredDanmaku(url, loadGeneration) {
   let cached = getCurrentDdpCache();
   if (!pluginState.dandanplayAutoNetwork && loadFirstLocalDanmaku()) return;
   if (cached && !cached.stale) {
-    ddpAddToFileListAndLoad(cached.episodeId, cached.animeTitle, cached.episodeTitle, cached.document, true, true);
+    publishDdpSource(cached, true);
   } else if (pluginState.dandanplayAutoNetwork) {
     ddpAutoMatchAndLoad(url, DDP_LOAD_ORIGIN.AUTO, loadGeneration);
   } else {
-    danmakuNotFound();
+    updateDanmakuStatus({fileType: null, isLoaded: false});
   }
 }
 
 // All source selections share this entry. Switch only after a successful read;
 // local documents and DDP virtual entries reuse the current video's parsed cache.
-function loadDanmakuFile(path, options) {
+function loadDanmakuFile(path, options = {}) {
   if (typeof path !== 'string' || !path || awaitingFileLoaded) return false;
-  options = options || {};
-  let enableDanmaku = !!options.enableDanmaku;
-  let loadedMessageKey = options.loadedMessageKey || 'loaded';
-  let fileInfo = findDanmakuFileByPath(path);
-  let fileName = fileInfo ? fileInfo.filename : path.split("/").pop();
-  let doc = options.reload && path.indexOf('dandanplay://') !== 0 ? null : danmakuCache[path];
+  const {enableDanmaku, loadedMessageKey = 'loaded', reload, requireComments, userSelection} = options;
+  const fileInfo = findDanmakuFileByPath(path);
+  const fileName = fileInfo?.filename ?? path.slice(path.lastIndexOf('/') + 1);
+  const local = !path.startsWith('dandanplay://');
+  let doc = reload && local ? null : danmakuCache[path];
 
-  if (!doc && path.indexOf('dandanplay://') !== 0) {
+  if (!doc && local) {
     try {
       doc = parseDanmakuSource(file.read(path), path);
     } catch (_) {
@@ -1199,34 +1193,29 @@ function loadDanmakuFile(path, options) {
     }
 
     if (!fileInfo) {
-      let videoPath = filePathFromUrl(currentVideoUrl);
-      let videoDir = videoPath ? videoPath.replace(/[/\\][^/\\]+$/, '') : '';
-      let isXml = /\.xml$/i.test(path);
-      fileInfo = {
-        filename: fileName,
-        path: path,
-        relativePath: videoDir && path.startsWith(videoDir + '/') ? path.substring(videoDir.length + 1) : path,
-        type: isXml ? 'XML' : 'JSON'
-      };
-      let group = isXml ? 'xmlFiles' : 'jsonFiles';
-      let next = Object.assign({}, pluginState.danmakuFileList);
-      next[group] = next[group].concat(fileInfo);
-      commitState({danmakuFileList: next}, false);
+      const videoPath = filePathFromUrl(currentVideoUrl);
+      const directory = videoPath?.slice(0, videoPath.lastIndexOf('/') + 1);
+      const isXml = /\.xml$/i.test(path);
+      const group = isXml ? 'xmlFiles' : 'jsonFiles';
+      const files = pluginState.danmakuFileList;
+      const entry = {path, filename: fileName, type: isXml ? 'XML' : 'JSON',
+        relativePath: directory && path.startsWith(directory) ? path.slice(directory.length) : path};
+      commitState({danmakuFileList: {...files, [group]: [...files[group], entry]}}, false);
     }
   }
   if (!doc) {
     core.osd(t('content_unavailable'));
-    return;
+    return false;
   }
-  if (options.requireComments && doc.comments.length === 0) return false;
+  if (requireComments && doc.comments.length === 0) return false;
 
   // A successful user selection supersedes both matching and downloading,
   // including when the user reselects the currently active cached episode.
-  if (options.userSelection) ddpResetState();
+  if (userSelection) ddpResetState();
 
   // An active or in-flight source can be reused without resetting its date
   // slice, load acknowledgment or success notice. Explicit refreshes bypass it.
-  if (!options.reload && !options.loadedMessageKey && danmakuCache[path] === doc &&
+  if (!reload && loadedMessageKey === 'loaded' && danmakuCache[path] === doc &&
       pluginState.danmakuFileList.selectedPaths[0] === path) {
     let wasEnabled = pluginState.danmakuEnabled;
     if (enableDanmaku) revealSelectedSource();
@@ -1241,15 +1230,14 @@ function loadDanmakuFile(path, options) {
   danmakuCache[path] = doc;
   sourceRevision += 1;
   let fileType = doc.sourceType.indexOf('nico-json') === 0 ? 'nico-json' : doc.sourceType;
-  commitState({danmakuFileList: Object.assign({}, pluginState.danmakuFileList, {selectedPaths: [path]})}, false);
-  resetNicoJsonFilterState();
-  commitState({nicoJsonDateInfo: doc.dateInfo});
+  resetNicoJsonFilterState({
+    danmakuFileList: {...pluginState.danmakuFileList, selectedPaths: [path]},
+    nicoJsonDateInfo: doc.dateInfo,
+  });
   if (fileType === 'nico-json') checkNicoJsonDuration(doc);
   updateDanmakuStatus({ fileType: fileType, isLoaded: false });
   pendingLoadNotice = {path: path, fileName: fileName, loadedMessageKey: loadedMessageKey};
-  sendDanmakuFileList();
-  sendDanmakuFilterInfo();
-  notifyBrowserDataChanged();
+  reportSource();
 
   if (overlayReady) {
     sendCurrentDanmaku(true);
@@ -1388,69 +1376,57 @@ function postOverlayPauseState(pausedForCache) {
   overlayPostMessage('pause-state', data);
 }
 
+const playbackObservers = {
+  'mpv.window-scale.changed': postVideoAspect,
+  'mpv.speed.changed': speed => overlayPostMessage('playback-speed', {speed, sourceId: overlayLoadId}),
+  'mpv.cache-buffering-state.changed': percent => {
+    // IINA exposes property events as doubles. Percentages carry cache
+    // transitions even when the paused-for-cache flag has already changed again.
+    if (awaitingFileLoaded || videoHasEnded || !currentVideoUrl ||
+        !Number.isFinite(percent) || percent < 0 || percent > 100) return;
+    const paused = percent < 100;
+    if (paused !== overlayPausedForCache) postOverlayPauseState(paused);
+  },
+};
+
 function syncPlaybackObservers() {
   syncTimeObserver();
   if (!overlayNeedsTime()) {
     resetOverlayTimeUpdates();
-    if (windowScaleListenerID !== null) { event.off("mpv.window-scale.changed", windowScaleListenerID); windowScaleListenerID = null; }
-    if (speedListenerID !== null) { event.off("mpv.speed.changed", speedListenerID); speedListenerID = null; }
-    if (cachePauseListenerID !== null) { event.off("mpv.cache-buffering-state.changed", cachePauseListenerID); cachePauseListenerID = null; }
-  } else if (windowScaleListenerID === null) {
-    windowScaleListenerID = event.on("mpv.window-scale.changed", function () {
-      postVideoAspect();
-    });
-    speedListenerID = event.on("mpv.speed.changed", function (speed) {
-      overlayPostMessage("playback-speed", {speed, sourceId: overlayLoadId});
-    });
-    // IINA observes plugin-added properties as doubles. Cache percentage is
-    // numeric (0–99 while stopped, 100 after recovery); paused-for-cache is a
-    // flag. Start from the last sent snapshot so recovery between loading and
-    // observer installation still sends a resume rather than dropping it.
-    cachePauseListenerID = event.on("mpv.cache-buffering-state.changed", function (percent) {
-      if (awaitingFileLoaded || videoHasEnded || !currentVideoUrl ||
-          !Number.isFinite(percent) || percent < 0 || percent > 100) return;
-      const next = percent < 100;
-      if (next !== overlayPausedForCache) postOverlayPauseState(next);
-    });
+    for (const [name, id] of overlayObservers) event.off(name, id);
+    overlayObservers.clear();
+  } else if (!overlayObservers.size) {
+    for (const [name, handler] of Object.entries(playbackObservers)) overlayObservers.set(name, event.on(name, handler));
   }
 }
 
-function setDanmakuEnabled(enabled, options) {
-  let next = !!enabled;
-  options = options || {};
-  if (next === pluginState.danmakuEnabled) {
-    if (next) { restoreOverlayAfterManualHide(); updateOverlayOpacity(); }
-    else if (options.hideOverlay) hideOverlayForUser();
+function setDanmakuEnabled(enabled, {hideOverlay = false, osd = true} = {}) {
+  if (enabled === pluginState.danmakuEnabled) {
+    if (enabled) revealSelectedSource();
+    else if (hideOverlay) hideOverlayForUser();
     return;
   }
-  commitState({danmakuEnabled: next});
-  if (next) {
-    beginOverlayReveal();
-    restoreOverlayAfterManualHide();
-    updateOverlayOpacity();
-    if (awaitingFileLoaded || videoDiscoveryTimer !== null) {
-      if (options.osd !== false) core.osd(t('danmaku_on'));
-      return;
+  if (enabled) {
+    revealSelectedSource();
+    if (!awaitingFileLoaded && videoDiscoveryTimer === null) {
+      const path = pluginState.danmakuFileList.selectedPaths[0];
+      if (path && danmakuCache[path]) {
+        if (!sendCurrentDanmaku(false) && overlayReady) overlayPostMessage('toggle-danmaku', toggleSnapshot());
+      } else {
+        if (currentVideoUrl && !lastOverlayProjection) autoLoadDiscoveredDanmaku(currentVideoUrl, danmakuLoadGeneration);
+        if (overlayReady && !lastOverlayProjection) overlayPostMessage('toggle-danmaku', toggleSnapshot());
+      }
+      syncPlaybackObservers();
     }
-    let selectedPath = pluginState.danmakuFileList.selectedPaths[0];
-    if (selectedPath && danmakuCache[selectedPath]) {
-      if (!sendCurrentDanmaku(false) && overlayReady) overlayPostMessage('toggle-danmaku', toggleSnapshot());
-    } else if (currentVideoUrl && loadedDanmakuVideoUrl !== currentVideoUrl) {
-      autoLoadDiscoveredDanmaku(currentVideoUrl, danmakuLoadGeneration);
-      if (overlayReady && loadedDanmakuVideoUrl !== currentVideoUrl) overlayPostMessage('toggle-danmaku', toggleSnapshot());
-    } else {
-      if (overlayReady) overlayPostMessage('toggle-danmaku', toggleSnapshot());
-    }
-    syncPlaybackObservers();
-    if (options.osd !== false) core.osd(t('danmaku_on'));
   } else {
+    commitState({danmakuEnabled: false});
     cancelOverlayReveal();
     updateOverlayOpacity();
     if (overlayReady) overlayPostMessage('toggle-danmaku', playbackSnapshot());
     syncPlaybackObservers();
-    if (options.hideOverlay) hideOverlayForUser();
-    if (options.osd !== false) core.osd(t('danmaku_off'));
+    if (hideOverlay) hideOverlayForUser();
   }
+  if (osd) core.osd(t(enabled ? 'danmaku_on' : 'danmaku_off'));
 }
 
 function toggleDanmaku() {
@@ -1479,41 +1455,41 @@ function isValidCssTextShadowBlur(value) {
 }
 
 function registerSidebarHandlers() {
-  sidebarOnMessage("toggle-danmaku", function () { toggleDanmaku(); });
+  sidebarOnMessage('toggle-danmaku', toggleDanmaku);
+  const boolean = value => typeof value === 'boolean';
+  const refresh = () => refreshDanmakuProjection();
 
-  for (const [key, [, message, field, validate]] of Object.entries(overlayStateBindings)) {
-    sidebarOnMessage(message, function (data) {
-      if (validate(data[field])) commitState({[key]: data[field]});
+  function bindSetting(message, key, field, validate, apply) {
+    sidebarOnMessage(message, data => {
+      const value = data[field];
+      if (!validate(value)) return;
+      commitState({[key]: value});
+      apply?.(value);
     });
   }
 
-  sidebarOnMessage("set-danmaku-force-simplified", function (data) {
-    if (typeof data.value !== 'boolean') return;
-    commitState({danmakuForceSimplified: data.value});
-    refreshDanmakuProjection();
-  });
-
-  sidebarOnMessage("set-danmaku-auto-offset", function (data) {
-    if (typeof data.value !== 'boolean') return;
-    commitState({danmakuAutoOffset: data.value});
-
-    if (pluginState.danmakuAutoOffset && pluginState.currentDanmakuStatus.fileType === 'nico-json') {
-      var selectedPath = pluginState.danmakuFileList.selectedPaths.length > 0 ? pluginState.danmakuFileList.selectedPaths[0] : null;
-      if (selectedPath && danmakuCache[selectedPath]) {
-        checkNicoJsonDuration(danmakuCache[selectedPath]);
-      }
+  for (const [key, [, message, field, validate]] of Object.entries(overlayStateBindings)) {
+    bindSetting(message, key, field, validate);
+  }
+  bindSetting('set-danmaku-force-simplified', 'danmakuForceSimplified', 'value', boolean, refresh);
+  bindSetting('set-danmaku-auto-offset', 'danmakuAutoOffset', 'value', boolean, enabled => {
+    const path = pluginState.danmakuFileList.selectedPaths[0];
+    if (enabled && pluginState.currentDanmakuStatus.fileType === 'nico-json' && danmakuCache[path]) {
+      checkNicoJsonDuration(danmakuCache[path]);
     }
   });
-
-  sidebarOnMessage("set-danmaku-offset", function (data) {
-    if (!isFiniteNumber(data.offset)) return;
-    applyDanmakuOffset(data.offset);
+  bindSetting('set-danmaku-filter-density', 'danmakuFilterDensity', 'density', isNonNegative, () => refreshDanmakuProjection(true));
+  bindSetting('danmaku-blocklist-set-enabled', 'danmakuBlocklistEnabled', 'enabled', boolean, () => {
+    if (pluginState.danmakuBlocklist.length) refresh();
   });
+  bindSetting('dandanplay-set-auto-network', 'dandanplayAutoNetwork', 'autoNetwork', boolean, ddpSyncState);
 
-  sidebarOnMessage("set-danmaku-font", function (data) {
-    let family = typeof data.fontFamily === 'string' ? data.fontFamily : undefined;
-    let weight = typeof data.fontWeight === 'string' || isFiniteNumber(data.fontWeight) ? String(data.fontWeight) : undefined;
-    if (family === undefined && weight === undefined) return;
+  sidebarOnMessage('set-danmaku-offset', ({offset}) => {
+    if (Number.isFinite(offset)) applyDanmakuOffset(offset);
+  });
+  sidebarOnMessage('set-danmaku-font', ({fontFamily, fontWeight}) => {
+    const family = isString(fontFamily) ? fontFamily : undefined;
+    const weight = isString(fontWeight) || Number.isFinite(fontWeight) ? String(fontWeight) : undefined;
     applyDanmakuFont(family, weight);
   });
 
@@ -1528,38 +1504,16 @@ function registerSidebarHandlers() {
     applyDanmakuFilter(data.startDay, data.endDay);
   });
 
-  sidebarOnMessage("set-danmaku-filter-density", function (data) {
-    // 0 is the explicit "unlimited" value; a missing field is not.
-    if (!isFiniteNumber(data.density) || data.density < 0) return;
-    commitState({danmakuFilterDensity: data.density});
-    refreshDanmakuProjection(true);
-  });
-
-  sidebarOnMessage("danmaku-blocklist-set-enabled", function (data) {
-    if (typeof data.enabled !== 'boolean') return;
-    commitState({danmakuBlocklistEnabled: data.enabled});
-
-    // An empty blocklist cannot change the projection, so skip the rebuild.
-    if (pluginState.danmakuBlocklist.length > 0) refreshDanmakuProjection();
-  });
-
-  sidebarOnMessage("danmaku-blocklist-add", function (data) {
-    if (typeof data.word !== 'string') return;
-    var w = data.word.trim();
-    if (!w) return;
-    if (pluginState.danmakuBlocklist.indexOf(w) !== -1) return;
-    commitState({danmakuBlocklist: pluginState.danmakuBlocklist.concat(w)});
-    if (pluginState.danmakuBlocklistEnabled) refreshDanmakuProjection();
-  });
-
-  // Remove by value because the list may change between rendering and clicking.
-  sidebarOnMessage("danmaku-blocklist-remove", function (data) {
-    var word = data.word !== undefined ? String(data.word) : null;
-    var idx = word !== null ? pluginState.danmakuBlocklist.indexOf(word) : -1;
-    if (idx < 0) return;
-    commitState({danmakuBlocklist: pluginState.danmakuBlocklist.filter(function (_, i) { return i !== idx; })});
-    if (pluginState.danmakuBlocklistEnabled) refreshDanmakuProjection();
-  });
+  for (const add of [true, false]) {
+    sidebarOnMessage('danmaku-blocklist-' + (add ? 'add' : 'remove'), ({word}) => {
+      if (!isString(word)) return;
+      if (add) word = word.trim();
+      const list = pluginState.danmakuBlocklist;
+      if (!word || list.includes(word) === add) return;
+      commitState({danmakuBlocklist: add ? [...list, word] : list.filter(entry => entry !== word)});
+      if (pluginState.danmakuBlocklistEnabled) refresh();
+    });
+  }
 
   sidebarOnMessage("danmaku-position-filter-set", function (data) {
     let top = typeof data.danmakuBlockTopEnabled === 'boolean' ? data.danmakuBlockTopEnabled : pluginState.danmakuBlockTopEnabled;
@@ -1602,8 +1556,7 @@ function registerSidebarHandlers() {
       syncTimeObserver();
 
       if (pluginState.danmakuBrowserVisible && (browserDataPending || data.refresh === true)) {
-        browserDataPending = false;
-        sendDanmakuBrowserData(buildDanmakuBrowserList());
+        sendDanmakuBrowserData();
       } else if (!wasVisible && browserNeedsTime()) {
         pushBrowserTime(mpv.getNumber('time-pos'), true);
       }
@@ -1624,13 +1577,6 @@ function registerSidebarHandlers() {
 
   sidebarOnMessage("danmaku-file-add", chooseDanmakuFile);
 
-  sidebarOnMessage("dandanplay-set-auto-network", function (data) {
-    if (typeof data.autoNetwork !== 'boolean') return;
-    commitState({dandanplayAutoNetwork: data.autoNetwork});
-
-    ddpSyncState();
-  });
-
   sidebarOnMessage("dandanplay-search", function ({keyword, searchId, videoRevision}) {
     if (videoRevision !== undefined && videoRevision !== danmakuLoadGeneration) return;
     if (typeof keyword !== 'string' || !keyword.trim()) return;
@@ -1650,21 +1596,15 @@ function registerSidebarHandlers() {
       () => generation === ddpBangumiGeneration && searchGeneration === ddpSearchGeneration);
   });
 
-  sidebarOnMessage("dandanplay-select-match", function (data) {
-    if (awaitingFileLoaded || (data.videoRevision !== undefined && data.videoRevision !== danmakuLoadGeneration)) return;
-    var match = data.match;
-    if (match && isDdpId(match.episodeId)) {
-      commitDdpState({matchType: 'filename'});
-      ddpLoadComments(match.episodeId, match.animeTitle, match.episodeTitle, true, DDP_LOAD_ORIGIN.MANUAL);
-    }
-  });
-
-  sidebarOnMessage("dandanplay-select-episode", function (data) {
-    if (awaitingFileLoaded || (data.videoRevision !== undefined && data.videoRevision !== danmakuLoadGeneration)) return;
-    if (!isDdpId(data.episodeId)) return;
+  function selectDdpEpisode(episode, revision) {
+    if (awaitingFileLoaded || !isDdpId(episode?.episodeId) ||
+        (revision !== undefined && revision !== danmakuLoadGeneration)) return;
     commitDdpState({matchType: 'filename'});
-    ddpLoadComments(data.episodeId, data.animeTitle, data.episodeTitle, true, DDP_LOAD_ORIGIN.MANUAL);
-  });
+    ddpLoadComments(episode.episodeId, episode.animeTitle, episode.episodeTitle, true, DDP_LOAD_ORIGIN.MANUAL);
+  }
+
+  sidebarOnMessage('dandanplay-select-match', data => selectDdpEpisode(data.match, data.videoRevision));
+  sidebarOnMessage('dandanplay-select-episode', data => selectDdpEpisode(data, data.videoRevision));
 
   sidebarOnMessage("dandanplay-trigger-match", function () {
     if (currentVideoUrl) {
@@ -1672,13 +1612,8 @@ function registerSidebarHandlers() {
     }
   });
 
-  sidebarOnMessage("danmaku-browser-request", function () {
-    if (pluginState.danmakuBrowserVisible) {
-      sendDanmakuBrowserData(buildDanmakuBrowserList());
-    } else {
-      browserDataPending = true;
-    }
-  });
+  sidebarOnMessage('danmaku-browser-request', sendDanmakuBrowserData);
+  sidebarOnMessage('danmaku-browser-page-request', sendBrowserPage);
 
   sidebarOnMessage("danmaku-browser-watch", function (data) {
     if (typeof data.watch !== 'boolean') return;
@@ -1695,13 +1630,8 @@ function registerSidebarHandlers() {
 event.on("iina.window-loaded", function () {
   overlayReady = false;
   danmakuBrowserWatch = false;
-  overlayLoadId += 1;
-  overlayAwaitingVideoRender = true;
-  cancelOverlayReveal();
-  overlay.setOpacity(0);
+  invalidateOverlay();
   updateDanmakuStatus({fileType: pluginState.currentDanmakuStatus.fileType, isLoaded: false});
-  lastOverlayProjection = null;
-  syncPlaybackObservers();
   overlay.loadFile("overlay/index.html");
   sidebar.loadFile("sidebar/index.html");
   registerSidebarHandlers();
@@ -1734,9 +1664,7 @@ event.on('iina.file-started', function () {
   beginVideoReset(true, alreadyCleared);
 });
 
-event.on("iina.file-loaded", function (url) {
-  loadDanmakuForVideo(url);
-});
+event.on("iina.file-loaded", url => loadDanmakuForVideo(url));
 
 event.on('mpv.idle-active.changed', function (idle) {
   if (idle && awaitingFileLoaded && core.status.idle) awaitingFileLoaded = false;
@@ -1779,9 +1707,7 @@ event.on("iina.window-fs.changed", function (fullscreen) {
 
 function registerOverlayHandlers() {
   // IINA replaces listeners by name; re-register after every overlay navigation.
-  overlayOnMessage("overlay-ready", function () {
-    markOverlayReady();
-  });
+  overlayOnMessage("overlay-ready", markOverlayReady);
 
   overlayOnMessage('time-update-ack', function (data) {
     if (!Number.isSafeInteger(data.timeId) || !Number.isSafeInteger(data.sourceId) ||
@@ -1798,25 +1724,11 @@ function registerOverlayHandlers() {
       let path = pluginState.danmakuFileList.selectedPaths[0];
       // A failed candidate remains in the list for an explicit retry, but is
       // no longer an active selection. Invalidate later replies from this load.
-      overlayLoadId += 1;
-      sourceRevision += 1;
-      overlayAwaitingVideoRender = true;
-      cancelOverlayReveal();
-      overlay.setOpacity(0);
-      lastOverlayProjection = null;
-      syncPlaybackObservers();
-      projectionCache = null;
-      loadedDanmakuVideoUrl = null;
-      pendingLoadNotice = null;
-      resetNicoJsonFilterState({
-        currentDanmakuStatus: {fileType: null, isLoaded: false},
-        danmakuFileList: Object.assign({}, pluginState.danmakuFileList, {selectedPaths: []})
-      });
+      invalidateOverlay();
+      clearSource(true);
       overlayPostMessage('clear-danmaku', {clearId: overlayLoadId});
-      sendDanmakuFileList();
-      sidebarPostMessage("danmaku-file-error", { path: path, message: t('render_failed') });
-      sendDanmakuFilterInfo();
-      notifyBrowserDataChanged();
+      reportSource();
+      sidebarPostMessage('danmaku-file-error', {path, message: t('render_failed')});
       core.osd(t('render_failed'));
     } else {
       updateDanmakuStatus({ fileType: pluginState.currentDanmakuStatus.fileType, isLoaded: true });
@@ -1851,22 +1763,9 @@ function registerOverlayHandlers() {
   });
 }
 
-menu.addItem(
-  menu.item(t('menu_toggle'), function () { toggleDanmaku(); }, { keyBinding: "D" })
-);
-
-menu.addItem(
-  menu.item(t('menu_load_file'), chooseDanmakuFile)
-);
-
+menu.addItem(menu.item(t('menu_toggle'), toggleDanmaku, {keyBinding: "D"}));
+menu.addItem(menu.item(t('menu_load_file'), chooseDanmakuFile));
 menu.addItem(menu.separator());
-
-menu.addItem(
-  menu.item(t('menu_show_overlay'), function () { setDanmakuEnabled(true); })
-);
-
-menu.addItem(
-  menu.item(t('menu_hide_overlay'), function () { setDanmakuEnabled(false, { hideOverlay: true }); })
-);
-
+menu.addItem(menu.item(t('menu_show_overlay'), () => setDanmakuEnabled(true)));
+menu.addItem(menu.item(t('menu_hide_overlay'), () => setDanmakuEnabled(false, {hideOverlay: true})));
 console.log("danmaku-cosmos plugin initialized");

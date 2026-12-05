@@ -129,7 +129,7 @@ test('a pending style rebuild invalidates the old success despite retaining its 
     playback: {enabled: true, time: 1, paused: true, speed: 1}});
   h.flushFrames();
   const staleCallback = h.frames.get(h.read('loadSuccessFrame'));
-  h.send('set-fontscale', {scale: 0.5});
+  h.send('set-danmaku-style', {canvasFontScale: 0.5});
   assert.equal(h.frames.size, 0, 'scheduling replacement cancels the old success');
   staleCallback();
   assert.equal(successes(h).length, 0);
@@ -152,7 +152,7 @@ test('CSS defers a substantial future Bilibili/DDP tail and rechecks it on style
   }
   assert.equal(render('bilibili-xml'), true);
   assert.equal(render('dandanplay'), true);
-  h.send('set-fontscale', {scale: 0.7}); h.flush();
+  h.send('set-danmaku-style', {canvasFontScale: 0.7}); h.flush();
   assert.equal(h.instances.at(-1).options.lazy, true);
   assert.equal(render('bilibili-xml', 60), false);
   assert.equal(render('bilibili-xml', 0, comments.slice(1)), false, '511 future rows');
@@ -229,8 +229,8 @@ test('bundled CSS engine follows Canvas Auto dates and overrides after overlay r
     comment('font override', ['nico:flash', 'mincho']),
   ];
   load(h, input);
-  h.send('set-scroll-speed', {speed: 0.5});
-  h.send('set-fontscale', {scale: 0.35});
+  h.send('set-danmaku-style', {scrollSpeed: 0.5});
+  h.send('set-danmaku-style', {canvasFontScale: 0.35});
   h.flush();
   const data = h.read('formattedComments');
   assert.deepEqual(Array.from(data, c => c.date), input.map(c => c._dateSec));
@@ -239,7 +239,7 @@ test('bundled CSS engine follows Canvas Auto dates and overrides after overlay r
       {flashThreshold: 1499871600}, {mode})), [true, false, false, false, true, false]);
   }
   assert.equal(h.instances.at(-1).options.mode, 'css');
-  h.send('set-canvas-mode', {mode: 'default'});
+  h.send('set-danmaku-style', {canvasMode: 'default'});
   h.flush();
   assert.equal(h.instances.at(-1).options.mode, 'default');
 });
@@ -248,12 +248,12 @@ test('scroll speed changes preserve commands and renderer instances', () => {
   const h = harness();
   load(h, [comment('scroll', ['naka']), comment('fixed', ['ue']), comment('custom', ['@4']), comment('owner', [], true)]);
   const before = JSON.stringify(h.read('formattedComments'));
-  h.send('set-scroll-speed', {speed: 0.5});
+  h.send('set-danmaku-style', {scrollSpeed: 0.5});
   h.flush();
   assert.equal(h.instances.length, 1);
   assert.equal(h.instances[0].scrollSpeed, 0.5);
   assert.equal(JSON.stringify(h.read('formattedComments')), before);
-  h.send('set-scroll-speed', {speed: 1});
+  h.send('set-danmaku-style', {scrollSpeed: 1});
   assert.equal(h.instances.length, 1);
 });
 
@@ -262,7 +262,7 @@ test('small seeks while paused repaint at the offset-adjusted position without a
   h.send('pause-state',{paused:true});
   h.send('time-update',{time:10});
   load(h, [comment('test', [])]);
-  h.send('set-danmaku-offset',{offset:-2});
+  h.send('set-danmaku-style', {danmakuTimeOffsetSec:-2});
   h.send('pause-state',{paused:true});
   h.send('time-update',{time:10.25});
   h.flushFrames();
@@ -274,12 +274,12 @@ test('small seeks while paused repaint at the offset-adjusted position without a
 test('rapid style updates rebuild once and clear cancels a pending rebuild', () => {
   const h = harness();
   load(h, [comment('test', [])]);
-  for (const [name,data] of [['set-fontscale',{scale:0.5}], ['set-stroke-width',{width:3}], ['set-danmaku-font',{fontFamily:'',fontWeight:'200'}], ['set-scroll-speed',{speed:0.5}]]) h.send(name,data);
+  for (const [name,data] of [['set-danmaku-style', {canvasFontScale:0.5}], ['set-danmaku-style', {strokeWidth:3}], ['set-danmaku-style', {danmakuFontFamily:'',danmakuFontWeight:'200'}], ['set-danmaku-style', {scrollSpeed:0.5}]]) h.send(name,data);
   assert.equal(h.instances.length,1);
   h.flush();
   assert.equal(h.instances.length,2);
   assert.equal(h.instances[1].options.scale,0.5);
-  h.send('set-stroke-width',{width:4});
+  h.send('set-danmaku-style', {strokeWidth:4});
   h.send('clear-danmaku',{});
   h.flush();
   assert.equal(h.instances.length,2);
@@ -291,7 +291,7 @@ for (const mode of ['css', 'default']) {
     h.send('load-danmaku', {loadId: 4, comments: formatted([comment('old video', [])]), canvasMode: mode,
       playback: {enabled: true, time: 10, paused: false, speed: 1}});
     const old = h.instances[0], container = old.container;
-    h.send('set-fontscale', {scale: 0.5});
+    h.send('set-danmaku-style', {canvasFontScale: 0.5});
     h.emitWindow('resize');
     assert.equal(h.timers.size, 1);
     assert.equal(h.frames.size, 2, 'playing loop and viewport update are queued');
@@ -328,7 +328,7 @@ test('CSS preserves normal centisecond input and uses fractional vpos only while
   renderer.needsContinuousCSSDraw = () => true;
   h.context.drawCanvasAtVpos(1012.34, true);
   assert.equal(renderer.draws.at(-1), 1012.34);
-  h.send('set-canvas-mode', {mode: 'default'});
+  h.send('set-danmaku-style', {canvasMode: 'default'});
   h.flush();
   const canvasRenderer = h.instances.at(-1);
   canvasRenderer.needsContinuousCSSDraw = () => false;
@@ -344,7 +344,7 @@ test('tagged clears and loads reject stale IPC without changing a newer source',
   h.send('load-danmaku', {...data, loadId: 10, canvasFontScale: 0.25});
   h.send('load-danmaku', {...data, loadId: 11, canvasFontScale: 0.25});
   assert.equal(h.instances.length, 1, 'loads at or before the clear cannot restore old comments');
-  assert.equal(h.read('canvasFontScale'), 1, 'stale load settings are ignored too');
+  assert.equal(h.read('style.canvasFontScale'), 1, 'stale load settings are ignored too');
   const eventCount = h.events.length;
   h.send('clear-danmaku', {clearId: 11});
   assert.equal(h.events.length, eventCount, 'repeat clear IDs do not repeat cleanup');
@@ -373,7 +373,7 @@ for (const mode of ['css', 'default']) for (const nextMode of ['css', 'default']
     old.removeEventListener = () => {steps.push('unbind'); throw new Error('unbind failed');};
     old.clear = () => {steps.push('clear'); throw new Error('clear failed');};
     old.destroy = () => {steps.push('destroy'); throw new Error('destroy failed');};
-    h.send('set-fontscale', {scale: 0.5});
+    h.send('set-danmaku-style', {canvasFontScale: 0.5});
     assert.doesNotThrow(() => h.send('clear-danmaku', {clearId: 2}));
     assert.deepEqual(steps, ['emoji', 'unbind', 'clear', 'destroy'], 'one failure does not skip later cleanup');
     if (container) assert.equal(container.removed, true);
@@ -409,29 +409,29 @@ test('CSS shadow edits coalesce, preserve disabled state, and are deferred in Ca
   const h = harness();
   h.send('load-danmaku', {comments: formatted([comment('shadow', [])]), canvasMode: 'css', cssTextShadowBlur: 2});
   assert.equal(h.instances[0].options.config.cssTextShadowBlur, 2);
-  h.send('set-css-text-shadow-blur', {blur: 3});
-  h.send('set-css-text-shadow-blur', {blur: 4});
+  h.send('set-danmaku-style', {cssTextShadowBlur: 3});
+  h.send('set-danmaku-style', {cssTextShadowBlur: 4});
   assert.equal(h.instances[0].options.config.cssTextShadowBlur, 2, 'old renderer stays unchanged until rebuild');
   h.flush();
   assert.equal(h.instances.length, 2);
   assert.equal(h.instances[1].options.config.cssTextShadowBlur, 4);
-  h.send('set-css-text-shadow-blur', {blur: 4});
-  h.send('set-css-text-shadow-blur', {blur: NaN});
+  h.send('set-danmaku-style', {cssTextShadowBlur: 4});
+  h.send('set-danmaku-style', {cssTextShadowBlur: NaN});
   h.flush();
   assert.equal(h.instances.length, 2);
   h.send('toggle-danmaku', {enabled: false});
-  h.send('set-css-text-shadow-blur', {blur: 6});
+  h.send('set-danmaku-style', {cssTextShadowBlur: 6});
   h.flush();
   assert.equal(h.instances.length, 2, 'hidden comments do not rebuild');
   h.send('toggle-danmaku', {enabled: true, paused: true, time: 1});
   assert.equal(h.instances.length, 3);
   assert.equal(h.instances[2].options.config.cssTextShadowBlur, 6);
-  h.send('set-canvas-mode', {mode: 'default'}); h.flush();
-  h.send('set-css-text-shadow-blur', {blur: 1}); h.flush();
+  h.send('set-danmaku-style', {canvasMode: 'default'}); h.flush();
+  h.send('set-danmaku-style', {cssTextShadowBlur: 1}); h.flush();
   assert.equal(h.instances.length, 4, 'Canvas does not rebuild for a CSS-only edit');
-  h.send('set-canvas-mode', {mode: 'css'}); h.flush();
+  h.send('set-danmaku-style', {canvasMode: 'css'}); h.flush();
   assert.equal(h.instances[4].options.config.cssTextShadowBlur, 1);
-  h.send('set-css-text-shadow-blur', {blur: 0}); h.flush();
+  h.send('set-danmaku-style', {cssTextShadowBlur: 0}); h.flush();
   assert.equal(h.instances[5].options.config.cssTextShadowBlur, 0);
 });
 
@@ -481,14 +481,14 @@ test('4:3 video uses full height and keeps hidden CSS canvas at 1x1 while alloca
   assert.equal(h.canvas.width, 1);
   assert.equal(h.canvas.height, 1);
   assert.equal(h.instances.length, 1, 'window resizing does not parse/rebuild CA');
-  h.send('set-canvas-mode', {mode: 'default'});
+  h.send('set-danmaku-style', {canvasMode: 'default'});
   h.flush();
   assert.equal(h.canvas.width, 1440);
   assert.equal(h.canvas.height, 1080);
   h.context.window.innerWidth = 1280;
   h.send('set-video-aspect', {aspect: 4 / 3});
   assert.deepEqual(h.instances[1].size, {width: 1440, height: 1080});
-  h.send('set-canvas-mode', {mode: 'css'});
+  h.send('set-danmaku-style', {canvasMode: 'css'});
   h.flush();
   assert.equal(h.canvas.width, 1);
   assert.equal(h.canvas.height, 1);
@@ -562,7 +562,7 @@ test('high playback speed follows expected clock drift without clearing active c
 test('atomic enabling and repeated pause/speed changes keep offset out of the video anchor', () => {
   const h = harness();
   load(h, [comment('test', [])]);
-  h.send('set-danmaku-offset', {offset: -3});
+  h.send('set-danmaku-style', {danmakuTimeOffsetSec: -3});
   h.send('toggle-danmaku', {enabled: false, time: 10, paused: false, speed: 1});
   h.advance(20000);
   h.send('toggle-danmaku', {enabled: true, time: 45, paused: true, speed: 4});
@@ -612,12 +612,12 @@ test('speed updates use the playing loop and draw once immediately when paused',
   load(h, [comment('test', [])]);
   const renderer = h.instances[0];
   const count = renderer.draws.length;
-  h.send('set-scroll-speed', {speed: 0.5});
+  h.send('set-danmaku-style', {scrollSpeed: 0.5});
   assert.equal(renderer.draws.length, count, 'playing waits for the next frame');
   h.send('pause-state', {paused: true});
-  h.send('set-scroll-speed', {speed: 0.25});
+  h.send('set-danmaku-style', {scrollSpeed: 0.25});
   assert.equal(renderer.draws.length, count + 1);
-  h.send('set-scroll-speed', {speed: 0.25});
+  h.send('set-danmaku-style', {scrollSpeed: 0.25});
   assert.equal(renderer.draws.length, count + 1, 'unchanged speed does not draw');
 });
 
@@ -626,8 +626,8 @@ test('hidden paused comments do not draw for offset, speed or seek updates', () 
   load(h, [comment('test', [])]);
   h.send('toggle-danmaku', {enabled: false, time: 2, paused: true, speed: 1});
   const renderer = h.instances[0], draws = renderer.draws.length, clears = renderer.clears;
-  h.send('set-danmaku-offset', {offset: 3});
-  h.send('set-scroll-speed', {speed: 0.25});
+  h.send('set-danmaku-style', {danmakuTimeOffsetSec: 3});
+  h.send('set-danmaku-style', {scrollSpeed: 0.25});
   h.send('time-update', {time: 5, seek: true});
   h.flush();
   assert.equal(h.instances.length, 1);
@@ -643,11 +643,11 @@ test('hidden paused comments do not draw for offset, speed or seek updates', () 
 test('style rebuilds queued before or during disable collapse into one build on enable', () => {
   const h = harness();
   load(h, [comment('test', [])]);
-  h.send('set-fontscale', {scale: 0.5});
+  h.send('set-danmaku-style', {canvasFontScale: 0.5});
   h.send('toggle-danmaku', {enabled: false, time: 2, paused: true, speed: 1});
-  h.send('set-danmaku-font', {fontFamily: 'Helvetica Neue', fontWeight: '500'});
-  h.send('set-stroke-width', {width: 4});
-  h.send('set-scroll-speed', {speed: 0.5});
+  h.send('set-danmaku-style', {danmakuFontFamily: 'Helvetica Neue', danmakuFontWeight: '500'});
+  h.send('set-danmaku-style', {strokeWidth: 4});
+  h.send('set-danmaku-style', {scrollSpeed: 0.5});
   h.flush();
   assert.equal(h.instances.length, 1);
   h.send('toggle-danmaku', {enabled: true, time: 7, paused: true, speed: 1});
@@ -686,7 +686,7 @@ for (const mode of ['css', 'default']) for (const paused of [true, false]) {
     h.send('load-danmaku', {comments: formatted([comment('test', [])]), canvasMode: mode, ...balancedStyle,
       playback: {enabled: true, time: 20, paused, speed: 1}});
     const old = h.instances[0];
-    h.send('set-danmaku-style', nicoStyle);
+    h.send('set-danmaku-style', {...nicoStyle, rebuild: true});
     assert.equal(h.instances.length, 1);
     assert.equal(old.options.scale, 0.5);
     assert.equal(old.options.config.scrollSpeed, 0.5);
@@ -708,9 +708,9 @@ test('rapid preset changes and a speed override build only the final complete st
   const h = harness();
   h.send('load-danmaku', {comments: formatted([comment('test', [])]), ...balancedStyle,
     playback: {enabled: true, time: 20, paused: true, speed: 1}});
-  h.send('set-danmaku-style', nicoStyle);
-  h.send('set-danmaku-style', {...balancedStyle, canvasFontScale: 0.35, danmakuFontWeight: '200'});
-  h.send('set-scroll-speed', {speed: 0.75});
+  h.send('set-danmaku-style', {...nicoStyle, rebuild: true});
+  h.send('set-danmaku-style', {...balancedStyle, rebuild: true, canvasFontScale: 0.35, danmakuFontWeight: '200'});
+  h.send('set-danmaku-style', {scrollSpeed: 0.75});
   assert.equal(h.instances[0].scrollSpeed, undefined);
   h.flush();
   assert.equal(h.instances.length, 2);
@@ -724,7 +724,7 @@ test('an atomic preset remains deferred while hidden and applies once on enable'
   h.send('load-danmaku', {comments: formatted([comment('test', [])]), ...balancedStyle,
     playback: {enabled: true, time: 20, paused: true, speed: 1}});
   h.send('toggle-danmaku', {enabled: false, time: 20, paused: true, speed: 1});
-  h.send('set-danmaku-style', nicoStyle);
+  h.send('set-danmaku-style', {...nicoStyle, rebuild: true});
   h.flush();
   assert.equal(h.instances.length, 1);
   assert.equal(h.instances[0].scrollSpeed, undefined);
@@ -833,7 +833,7 @@ for (const mode of ['css', 'default']) for (const paused of [false, true]) {
     h.send('load-danmaku', {loadId: 1, comments: formatted([comment('test', [])]), canvasMode: mode,
       playback: {enabled: true, time: 10, paused, speed: 1}});
     h.flushFrames(); h.flushFrames();
-    h.send('set-danmaku-offset', {offset: -2});
+    h.send('set-danmaku-style', {danmakuTimeOffsetSec: -2});
     const renderer = h.instances[0], initialDraws = renderer.draws.length, initialClears = renderer.clears || 0;
     for (let id = 1; id <= 600; id++) h.send('time-update', {
       time: id % 2 ? 60 : 20, seek: true, sourceId: 1, timeId: id,
@@ -962,4 +962,19 @@ test('stale, malformed and invalid playback updates leave the active clock intac
   h.advance(1000);
   assert.equal(h.context.getVideoTimeSec(), 22);
   assert.equal(h.read('danmakuVisible'), true);
+});
+
+test('resizing while a CSS switch is pending preserves the active Canvas backing store', () => {
+  const h = harness();
+  h.send('load-danmaku', {loadId: 1, comments: [], canvasMode: 'default',
+    playback: {enabled: true, time: 0, paused: true, speed: 1}});
+  h.send('set-danmaku-style', {canvasMode: 'css'});
+  h.context.window.innerWidth = 960;
+  h.emitWindow('resize');
+  h.flushFrames();
+  assert.ok(h.canvas.width > 1 && h.canvas.height > 1);
+  assert.equal(h.instances[0].options.mode, 'default');
+  h.flush();
+  assert.equal(h.instances.at(-1).options.mode, 'css');
+  assert.deepEqual([h.canvas.width, h.canvas.height], [1, 1]);
 });
