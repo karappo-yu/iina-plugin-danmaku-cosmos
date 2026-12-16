@@ -683,7 +683,7 @@ onPluginMessage("playback-speed", (data) => {
   const anchoredTime = getVideoTimeSec();
   playbackSpeed = data && data.speed ? data.speed : 1.0;
   syncVideoAnchor(anchoredTime);
-  // CSS hands active scrolling nodes to frame-driven motion on its next draw.
+  // CSS uses one frame-driven bridge draw after a speed change, then returns to CSS.
   if (danmakuVisible && niconiComments && niconiComments.setPlaybackSpeed) {
     niconiComments.setPlaybackSpeed(playbackSpeed);
   }
