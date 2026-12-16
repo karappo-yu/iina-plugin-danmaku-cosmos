@@ -40,12 +40,12 @@ import WebKit
         }
         return animations;
       };
-      window.loadBatch=id=>{
+      window.loadBatch=(id,speed=1)=>{
         const comments=Array.from({length:200},(_,index)=>({id:index,no:index,vpos:0,
           content:'comment '+index,date:1700000000,date_usec:0,owner:false,premium:false,
           mail:['naka'],user_id:index+1,layer:-1,is_my_post:false}));
         iina.emit('load-danmaku',{loadId:id,comments,canvasMode:'css',
-          playback:{enabled:true,time:0,paused:false,speed:1}});
+          playback:{enabled:true,time:0,paused:false,speed}});
       };
       window.gcState=()=>JSON.stringify({observed:animationRefs.length,
         alive:animationRefs.filter(ref=>ref.deref()).length,
@@ -53,7 +53,19 @@ import WebKit
         rendererPresent:niconiComments!==null});
       window.motionState=()=>JSON.stringify({frameNodes:niconiComments.cssRenderer.frameDrivenElements.size,
         active:niconiComments.cssRenderer.activeElements.size,continuous:niconiComments.needsContinuousCSSDraw(),
+        handoff:niconiComments.cssRenderer.frameHandoffPending,
+        returning:niconiComments.cssRenderer.frameReturnPending,
         animations:document.getAnimations().length});
+      window.runSpeedChangeBridge=target=>{
+        iina.emit('playback-speed',{speed:target});
+        const base=Number.isFinite(niconiComments.lastVpos)?niconiComments.lastVpos:0;
+        const before=motionState();
+        niconiComments.drawCanvas(base+0.5,true);
+        const handoff=motionState();
+        niconiComments.drawCanvas(base+1.5,true);
+        const returned=motionState();
+        return JSON.stringify({before,handoff,returned});
+      };
       </script>
       """
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("danmaku-animation-\(getpid()).html")
@@ -96,23 +108,52 @@ import WebKit
         exit(77)
       }
       var passed = true
+      _ = await evaluate("loadBatch(1,2)")
+      await wait(0.3)
+      let fastLoaded = await motionAfterFrames()
+      print("Non-1x load:", fastLoaded)
+      let fastLoadedRow = (try? JSONSerialization.jsonObject(with: Data(fastLoaded.utf8))) as? [String: Any]
+      passed = passed && fastLoadedRow?["frameNodes"] as? Int == 0 &&
+        fastLoadedRow?["active"] as? Int == 200 &&
+        fastLoadedRow?["animations"] as? Int == 200 &&
+        fastLoadedRow?["continuous"] as? Bool == false
+      _ = await evaluate("iina.emit('clear-danmaku',{clearId:2});void 0")
+      await wait(0.3)
+
       for cycle in 0..<3 {
-        _ = await evaluate("loadBatch(\(cycle * 2 + 1))")
+        _ = await evaluate("loadBatch(\(cycle * 2 + 3))")
         await wait(0.3)
-        _ = await evaluate("iina.emit('playback-speed',{speed:2});void 0")
-        await wait(0.3)
-        let switched = await motionAfterFrames()
-        print("Handoff \(cycle + 1):", switched)
-        let switchedRow = (try? JSONSerialization.jsonObject(with: Data(switched.utf8))) as? [String: Any]
-        passed = passed && switchedRow?["frameNodes"] as? Int == 200 && switchedRow?["animations"] as? Int == 0
-        _ = await evaluate("iina.emit('playback-speed',{speed:1});void 0")
-        await wait(0.3)
-        let restored = await motionAfterFrames()
-        print("Restored \(cycle + 1):", restored)
-        let restoredRow = (try? JSONSerialization.jsonObject(with: Data(restored.utf8))) as? [String: Any]
-        passed = passed && restoredRow?["frameNodes"] as? Int == 200 && restoredRow?["animations"] as? Int == 0
+        let loaded = await motionAfterFrames()
+        let loadedRow = (try? JSONSerialization.jsonObject(with: Data(loaded.utf8))) as? [String: Any]
+        passed = passed && loadedRow?["frameNodes"] as? Int == 0 &&
+          loadedRow?["active"] as? Int == 200 && loadedRow?["animations"] as? Int == 200 &&
+          loadedRow?["continuous"] as? Bool == false
+
+        for target in [2.0, 1.0] {
+          let bridgeText = await evaluate("runSpeedChangeBridge(\(target))") as? String ?? "{}"
+          print("Bridge \(cycle + 1) -> \(target)x:", bridgeText)
+          guard let data = bridgeText.data(using: .utf8),
+            let bridge = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let handoffText = bridge["handoff"] as? String,
+            let returnedText = bridge["returned"] as? String,
+            let handoff = try? JSONSerialization.jsonObject(with: Data(handoffText.utf8)) as? [String: Any],
+            let returned = try? JSONSerialization.jsonObject(with: Data(returnedText.utf8)) as? [String: Any] else {
+            print("FAIL: no usable bridge result"); exit(1)
+          }
+          passed = passed && handoff["frameNodes"] as? Int == 200 &&
+            handoff["animations"] as? Int == 0 && handoff["continuous"] as? Bool == true &&
+            handoff["returning"] as? Bool == true &&
+            returned["frameNodes"] as? Int == 0 && returned["animations"] as? Int == 200 &&
+            returned["continuous"] as? Bool == false
+          await wait(0.3)
+          let settled = await motionAfterFrames()
+          let settledRow = (try? JSONSerialization.jsonObject(with: Data(settled.utf8))) as? [String: Any]
+          passed = passed && settledRow?["frameNodes"] as? Int == 0 &&
+            settledRow?["animations"] as? Int == 200 && settledRow?["continuous"] as? Bool == false
+        }
+
         await wait(4.1)
-        _ = await evaluate("iina.emit('clear-danmaku',{clearId:\(cycle * 2 + 2)});window.ordinaryRef=new WeakRef({sentinel:1});void 0")
+        _ = await evaluate("iina.emit('clear-danmaku',{clearId:\(cycle * 2 + 4)});window.ordinaryRef=new WeakRef({sentinel:1});void 0")
         // Let pending native animation tasks settle before testing collection.
         await wait(0.3)
         await collect(); await collect()
@@ -123,7 +164,9 @@ import WebKit
         }
         rows.append(row)
         print("Cycle \(cycle + 1):", text); fflush(stdout)
-        passed = passed && row["observed"] as? Int == (cycle + 1) * 200 &&
+        let previousObserved = cycle == 0 ? 0 : rows[cycle - 1]["observed"] as? Int ?? 0
+        let observed = row["observed"] as? Int ?? 0
+        passed = passed && observed - previousObserved >= 400 &&
           row["alive"] as? Int == 0 && row["ordinaryAlive"] as? Bool == false &&
           row["nodes"] as? Int == 0 && row["rendererPresent"] as? Bool == false
       }

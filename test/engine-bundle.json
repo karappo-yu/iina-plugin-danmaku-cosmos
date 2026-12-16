@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/karappo-yu/niconicomments-dom",
-  "commit": "9341585685ab9a1606acfc3e9f4b80c0ccfa55cf",
+  "commit": "f7ddbc9211f3da8230eab3751544a80bac465c54",
   "artifact": "dist/bundle.js",
-  "sha256": "82c05c8fe87bfd06531caf618e21bdca1d373584a767ab8b3f32a9035a74efa4"
+  "sha256": "f04b02d75fe24f8757c1006887abb2b6954bfd7701fe46e808af53f3e78f9a47"
 }
