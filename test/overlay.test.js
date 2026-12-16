@@ -325,6 +325,10 @@ test('CSS preserves normal centisecond input and uses fractional vpos only while
   renderer.needsContinuousCSSDraw = () => false;
   h.context.drawCanvasAtVpos(1012.34, true);
   assert.equal(renderer.draws.at(-1), 1012);
+  h.send('playback-speed', {speed: 1.25});
+  h.context.drawCanvasAtVpos(1012.34, true);
+  assert.equal(renderer.draws.at(-1), 1012.34, 'non-1x steady CSS keeps fractional vpos');
+  h.send('playback-speed', {speed: 1});
   renderer.needsContinuousCSSDraw = () => true;
   h.context.drawCanvasAtVpos(1012.34, true);
   assert.equal(renderer.draws.at(-1), 1012.34);

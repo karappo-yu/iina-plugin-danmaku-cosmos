@@ -505,7 +505,9 @@ function drawCanvasAtVpos(vpos, forceRendering) {
   if (!danmakuVisible || !niconiComments) return;
   const continuousCss = canvasNicoMode === 'css' &&
     typeof niconiComments.needsContinuousCSSDraw === 'function' && niconiComments.needsContinuousCSSDraw();
-  const renderVpos = canvasNicoMode === 'css' && !continuousCss ? Math.floor(vpos) : vpos;
+  const renderVpos = canvasNicoMode === 'css' && !continuousCss && playbackSpeed === 1
+    ? Math.floor(vpos)
+    : vpos;
   niconiComments.drawCanvas(renderVpos, !!forceRendering);
 }
 
