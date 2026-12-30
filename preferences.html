@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Danmaku Cosmos</title>
+  <style>
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
+    label { display: block; line-height: 24px; }
+    input[type="radio"] { margin: 0 5px 0 0; vertical-align: middle; }
+    .server { margin: 4px 0 0 20px; }
+    #url { width: 100%; font: inherit; padding: 3px 5px; }
+    .server p { margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+    fieldset:has(#official:checked) #url:not(:focus) { opacity: 0.7; }
+    fieldset:has(#custom:checked) #url:invalid { outline: 1px solid #d86228; }
+  </style>
+</head>
+<body>
+  <fieldset>
+    <legend id="heading">Online danmaku source</legend>
+    <label><input id="official" type="radio" name="dandanplaySource" value="official" data-pref-key><span id="defaultLabel">DanDanPlay (default)</span></label>
+    <label><input id="custom" type="radio" name="dandanplaySource" value="custom" data-pref-key><span id="customLabel">Custom server (DanDanPlay v2)</span></label>
+    <div class="server">
+      <input id="url" type="url" data-pref-key="dandanplayCustomBaseUrl" required
+        aria-labelledby="customLabel" aria-describedby="example access" placeholder="http://127.0.0.1:9321/mytoken"
+        autocomplete="off" spellcheck="false" pattern="https?://[^?#\s]+">
+      <p id="example" class="small">Include the token path if needed. The plugin adds /api/v2. Changes apply to the next search or match.</p>
+      <p id="access" class="small secondary">Local servers on 127.0.0.1 and localhost are allowed. For other servers, add the hostname to allowedDomains in Info.json and restart IINA.</p>
+    </div>
+  </fieldset>
+  <script>
+    const language = navigator.language.split('-')[0];
+    const labels = {
+      zh: {
+        heading: '网络弹幕源',
+        defaultLabel: '弹弹play 官方（默认）',
+        customLabel: '自定义服务器（兼容弹弹play v2）',
+        example: '地址可包含 Token 路径，插件会自动添加 /api/v2。下次搜索或匹配时生效。',
+        access: '已允许访问 127.0.0.1 和 localhost。使用其他服务器时，请将主机名添加到 Info.json 的 allowedDomains 中，然后重启 IINA。'
+      },
+      ja: {
+        heading: 'オンラインコメントの取得先',
+        defaultLabel: 'DanDanPlay 公式（既定）',
+        customLabel: 'カスタムサーバー（DanDanPlay v2 互換）',
+        example: '必要に応じて URL にトークンを含めてください。/api/v2 は自動で追加されます。次回の検索またはマッチングから有効です。',
+        access: '127.0.0.1 と localhost は許可されています。その他のホスト名は Info.json の allowedDomains に追加し、IINA を再起動してください。'
+      }
+    }[language];
+    if (labels) {
+      document.documentElement.lang = language;
+      for (const id of Object.keys(labels)) document.getElementById(id).textContent = labels[id];
+    }
+
+    // IINA injects the saved string into JavaScript on the next page load.
+    // Encode quotes and backslashes before its data-pref-key change handler runs.
+    const address = document.getElementById('url');
+    address.addEventListener('change', () => {
+      address.value = address.value.trim().replace(/["\\]/g, encodeURIComponent);
+    });
+  </script>
+</body>
+</html>

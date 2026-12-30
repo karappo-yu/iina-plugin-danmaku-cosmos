@@ -27,8 +27,15 @@
 - **支持格式**：Niconico XML、Niconico V1 / 旧版 JSON、Bilibili XML
 - **弹弹play 网络弹幕**：为当前视频匹配网络弹幕（文件 hash 精确匹配 → 文件名匹配 → 手动搜索）；24 小时内重播直接使用缓存、不重新请求；过期缓存不会删除，网络失败时作为备用（标记「(旧)」）；支持切换网络优先或本地优先
   - 自动匹配默认关闭，可在侧边栏开启「自动加载网络弹幕」；关闭时仍可点「网络匹配」或「手动搜索」按需获取
-  - 匹配时会向 api.dandanplay.net 发送视频文件名、文件前 16 MB 的 MD5 和文件大小
+  - 匹配时会向所选服务器发送视频文件名、文件前 16 MB 的 MD5 和文件大小，手动搜索会发送关键词。只使用可信的服务器
   - 缓存目录：`~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
+
+#### 自定义网络弹幕源
+
+在 **IINA → 设置 → 插件 → Danmaku Cosmos** 中选择「自定义服务器」，填写兼容弹弹play v2 的服务地址，例如 [danmu_api](https://github.com/huangxd-/danmu_api) 的 `http://127.0.0.1:9321/mytoken`。如不需要 Token，去掉 `/mytoken`。插件会自动添加 `/api/v2`。地址（含 Token）保存在本机插件偏好设置中，请勿分享。
+
+- 下次搜索或匹配时生效。切回「弹弹play 官方」会保留自定义地址。各服务器的缓存分开保存，插件只向官方源发送官方凭据。
+- 默认允许弹弹play、`127.0.0.1` 和 `localhost`。如需访问其他主机，退出 IINA，在 `~/Library/Application Support/com.colliderli.iina/plugins/` 下找到本插件的 `Info.json`，将主机名或 IP（如 `danmu.example.com`，不含协议、端口和路径）添加到 `allowedDomains` 数组，再启动 IINA。更新插件后可能需要重新添加。远程连接建议使用 HTTPS。
 
 #### 弹幕风格
 
@@ -78,8 +85,15 @@ IINA で動画を見ながらコメントを流せるプラグインです。Nic
 - **対応フォーマット**：Niconico XML、Niconico V1 / 旧版 JSON、Bilibili XML
 - **DanDanPlay オンラインコメント**：再生中の動画に合うオンラインコメントをマッチングします（ファイルハッシュによる完全一致 → ファイル名による候補照合 → 手動検索）。24 時間以内の再生はキャッシュを使い、再リクエストしません。期限切れのキャッシュは削除されず、通信失敗時の予備として使われます（「(旧)」表示）。オンライン優先 / ローカル優先の切り替えにも対応しています
   - 自動マッチングは既定でオフです。サイドバーの「ネットワークコメントを自動読み込み」でオンにできます。オフのままでも「ネットマッチ」や「検索」で必要なときに取得できます
-  - マッチング時には、動画のファイル名・先頭 16 MB の MD5・ファイルサイズを api.dandanplay.net に送信します
+  - マッチング時に動画のファイル名、先頭 16 MB の MD5、ファイルサイズを、手動検索時には検索語を選択したサーバーに送信します。信頼できるサーバーのみ使用してください
   - キャッシュの保存先：`~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
+
+#### オンラインコメントの取得先
+
+**IINA → 設定 → プラグイン → Danmaku Cosmos** で「カスタムサーバー」を選び、DanDanPlay v2 互換の URL を入力します。[danmu_api](https://github.com/huangxd-/danmu_api) の例は `http://127.0.0.1:9321/mytoken` です。トークンが不要なら `/mytoken` を省きます。`/api/v2` は自動で追加されます。トークンを含む URL はローカルのプラグイン設定に保存されるため、共有しないでください。
+
+- 次回の検索またはマッチングから有効です。公式サーバーに戻しても URL は残ります。キャッシュはサーバーごとに分かれ、公式の認証情報は公式サーバーにのみ送信されます。
+- 既定では DanDanPlay、`127.0.0.1`、`localhost` に接続できます。他のサーバーを使う場合は IINA を終了し、`~/Library/Application Support/com.colliderli.iina/plugins/` 内の本プラグインの `Info.json` を開きます。`allowedDomains` 配列にホスト名または IP のみ（例 `danmu.example.com`）を追加し、IINA を起動します。更新後は再設定が必要な場合があります。リモート接続には HTTPS を推奨します。
 
 #### コメントスタイル
 
@@ -129,8 +143,15 @@ An IINA plugin for overlaying danmaku (bullet comments) on videos. Supports loca
 - **Supported formats**: Niconico XML, Niconico V1 / legacy JSON, and Bilibili XML.
 - **DanDanPlay online danmaku**: Matches online comments for the current video (exact file-hash match → filename match → manual search). Replays within 24 hours use the cache without a new request; expired entries are kept (not deleted) and used as a fallback, marked "(old)", when the network fails. Supports online-first and local-first priority modes.
   - Automatic matching is off by default; turn on "Auto-load network danmaku" in the sidebar to enable it. With it off, "Network Match" and "Search" still fetch comments on demand.
-  - Matching sends the video's file name, the MD5 of its first 16 MB and its file size to api.dandanplay.net.
+  - Matching sends the file name, MD5 of the first 16 MB and file size to the selected server. Manual searches send your keywords. Use a server you trust.
   - Cache folder: `~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
+
+#### Custom online server
+
+In **IINA → Settings → Plugins → Danmaku Cosmos**, select **Custom server** and enter a DanDanPlay v2 base URL such as `http://127.0.0.1:9321/mytoken` for [danmu_api](https://github.com/huangxd-/danmu_api). Omit `/mytoken` if the service requires no token. The plugin appends `/api/v2` automatically. The URL, including any token, is stored in local plugin preferences. Keep it private.
+
+- The next search or match uses the selected server. Switching back to DanDanPlay retains your custom URL. Each server has a separate cache. Only the official source receives DanDanPlay app credentials.
+- IINA allows DanDanPlay, `127.0.0.1` and `localhost` by default. For another host, quit IINA and find this plugin’s `Info.json` under `~/Library/Application Support/com.colliderli.iina/plugins/`. Add just the hostname or IP (e.g. `danmu.example.com`) to the `allowedDomains` array and restart IINA. You may need to repeat this after updating the plugin. Use HTTPS for remote servers.
 
 #### Danmaku Style
 

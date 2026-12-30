@@ -63,3 +63,66 @@ test('the native DanDanPlay client sends credentials to a permitted host', async
   await client.searchAnime('example');
   assert.equal(requests, 1);
 });
+
+test('IINA plugin preferences own the source controls and only add loopback hosts', () => {
+  const {preferencesPage, preferenceDefaults, allowedDomains} = require('../Info.json');
+  const html = read(preferencesPage);
+  assert.equal(preferenceDefaults.dandanplaySource, 'official');
+  assert.equal(preferenceDefaults.dandanplayCustomBaseUrl, '');
+  for (const source of ['official', 'custom']) {
+    assert.match(html, new RegExp('<input[^>]+name="dandanplaySource"[^>]+value="' + source + '"[^>]+data-pref-key'));
+  }
+  assert.match(html, /data-pref-key="dandanplayCustomBaseUrl"/);
+  assert.doesNotMatch(read('sidebar/index.html') + read('sidebar/index.js'), /dandanplaySource|dandanplayCustomBaseUrl/);
+  assert.deepEqual(new Set(allowedDomains), new Set(['api.dandanplay.net', '*.dandanplay.net', '127.0.0.1', 'localhost']));
+});
+
+test('all v2 routes preserve the custom path and omit official credentials until switched back', async () => {
+  const requests = [];
+  function send(url, options) {
+    requests.push({url, ...options});
+    return Promise.resolve({statusCode: 200});
+  }
+  const preferences = new Map([
+    ['dandanplaySource', 'custom'],
+    ['dandanplayCustomBaseUrl', '  HTTP://LOCALHOST:9321/proxy/My%2BToken/api/v2/  ']
+  ]);
+  const client = createDdpClient({
+    appId: 'app', appSecret: 'secret', preferences,
+    http: {get: send, post: send}
+  });
+  await client.matchVideo('Show S01E03.mkv', null);
+  await client.searchAnime('Show');
+  await client.getBangumi(42);
+  await client.getComments(43);
+  assert.deepEqual(requests.map(r => r.url), ['match', 'search/anime', 'bangumi/42', 'comment/43']
+    .map(path => 'http://localhost:9321/proxy/My%2BToken/api/v2/' + path));
+  assert.equal(requests[0].data.fileName, 'Show S01E03');
+  assert.equal(requests[0].headers['Content-Type'], 'application/json');
+  assert.deepEqual(requests[1].params, {keyword: 'Show'});
+  assert.equal(requests[3].params.format, 'json');
+  for (const {headers} of requests) {
+    assert.ok(!('X-AppId' in headers) && !('X-AppSecret' in headers));
+  }
+  preferences.set('dandanplaySource', 'official');
+  await client.searchAnime('Show');
+  assert.equal(requests[4].url, 'https://api.dandanplay.net/api/v2/search/anime');
+  assert.equal(requests[4].headers['X-AppId'], 'app');
+  assert.equal(requests[4].headers['X-AppSecret'], 'secret');
+});
+
+test('invalid custom URLs do not contact any host or read an official cache', async () => {
+  const preferences = new Map([['dandanplaySource', 'custom']]);
+  let calls = 0;
+  const client = createDdpClient({
+    preferences, t: key => key,
+    http: {get() { calls++; }}, file: {exists() { calls++; return false; }}
+  });
+  for (const url of ['', 'file:///tmp', 'http://', 'https://user@host', 'http://host:65536',
+    'https://host/a?secret', 'http://host/a#b', 'https://bad host', 'http://host/../other']) {
+    preferences.set('dandanplayCustomBaseUrl', url);
+    await assert.rejects(client.searchAnime('show'), /ddp_invalid_source/);
+    assert.equal(client.readVideoCache('video'), null);
+  }
+  assert.equal(calls, 0);
+});

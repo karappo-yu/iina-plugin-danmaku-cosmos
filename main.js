@@ -100,6 +100,7 @@ var t = pluginI18n.createTranslator(pluginLang);
 let ddpClient = ddpClientModule.createDdpClient({
   appId: DDP_APP_ID,
   appSecret: DDP_APP_SECRET,
+  preferences: preferences,
   http: iina.http,
   utils: iina.utils,
   file: file,
@@ -149,6 +150,8 @@ let ddpSearchGeneration = 0;
 let videoSeekInProgress = false;
 let previewPausedSeek = false;
 let ddpBangumiGeneration = 0;
+let activeDdpSource = ddpClient.getCustomBaseUrl();
+let lastDdpSearchId;
 var timePosListenerID = null;
 var windowScaleListenerID = null;
 var speedListenerID = null;
@@ -903,7 +906,7 @@ function ddpSyncState() {
   });
 }
 
-function ddpResetState() {
+function ddpResetState(notify = true) {
   ddpRequestGeneration += 1;
   ddpSearchGeneration += 1;
   ddpBangumiGeneration += 1;
@@ -914,7 +917,24 @@ function ddpResetState() {
     matches: null,
     matchType: ''
   }});
-  ddpSyncState();
+  if (notify) ddpSyncState();
+}
+
+// IINA shares preferences between the settings page and all open players.
+// Recheck at operation boundaries, including after file hashing and HTTP.
+function syncDdpSource(notify = true) {
+  const source = ddpClient.getCustomBaseUrl();
+  if (source === activeDdpSource) return false;
+  activeDdpSource = source;
+  currentDdpCache = undefined;
+  ddpResetState(notify);
+  if (lastDdpSearchId !== undefined) {
+    sidebarPostMessage('dandanplay-search-result', {
+      searchId: lastDdpSearchId, animes: [], error: t('ddp_source_changed')
+    });
+    lastDdpSearchId = undefined;
+  }
+  return true;
 }
 
 function isManualDdpLoad(origin) {
@@ -930,6 +950,8 @@ function finishDdpFailure(error, message, noMatch = false) {
 
 function ddpAutoMatchAndLoad(url, origin, loadGeneration) {
   if (awaitingFileLoaded) return;
+  // The matching status below replaces the old state without collapsing the results panel.
+  syncDdpSource(false);
   let requestGeneration = ++ddpRequestGeneration;
   if (origin === undefined) origin = DDP_LOAD_ORIGIN.AUTO;
   var isManual = isManualDdpLoad(origin);
@@ -954,7 +976,8 @@ function ddpAutoMatchAndLoad(url, origin, loadGeneration) {
   ddpSyncState();
 
   let isCurrent = function () {
-    return url === currentVideoUrl && loadGeneration === danmakuLoadGeneration && requestGeneration === ddpRequestGeneration;
+    return url === currentVideoUrl && loadGeneration === danmakuLoadGeneration &&
+      requestGeneration === ddpRequestGeneration && !syncDdpSource();
   };
   ddpMatchVideo(fileName, path, isCurrent).then(function(res) {
     if (!isCurrent()) return;
@@ -985,7 +1008,7 @@ function ddpAutoMatchAndLoad(url, origin, loadGeneration) {
 }
 
 function ddpUpsertFileListEntry(episodeId, animeTitle, episodeTitle, converted, fresh) {
-  var virtualPath = 'dandanplay://' + episodeId;
+  var virtualPath = ddpClient.episodePath(episodeId);
   var displayName = (animeTitle || 'DanDanPlay') + ' - ' + (episodeTitle || '') + (fresh ? '' : t('cache_stale')) + ' 🌐';
   let doc = converted && converted.sourceType ? converted : parseDanmakuSource(converted, virtualPath, 'dandanplay');
   danmakuCache[virtualPath] = Object.freeze(Object.assign({}, doc, {path: virtualPath}));
@@ -1011,6 +1034,7 @@ function ddpAddToFileListAndLoad(episodeId, animeTitle, episodeTitle, converted,
 
 function ddpLoadComments(episodeId, animeTitle, episodeTitle, forceLoad, origin, loadGeneration) {
   if (awaitingFileLoaded) return;
+  if (syncDdpSource()) return;
   let requestGeneration = ++ddpRequestGeneration;
   if (origin === undefined) origin = DDP_LOAD_ORIGIN.AUTO;
   var isManual = isManualDdpLoad(origin);
@@ -1019,7 +1043,8 @@ function ddpLoadComments(episodeId, animeTitle, episodeTitle, forceLoad, origin,
   commitDdpState({status: 'loading', episodeId: episodeId});
   ddpSyncState();
 
-  const isCurrent = () => videoUrl === currentVideoUrl && loadGeneration === danmakuLoadGeneration && requestGeneration === ddpRequestGeneration;
+  const isCurrent = () => videoUrl === currentVideoUrl && loadGeneration === danmakuLoadGeneration &&
+    requestGeneration === ddpRequestGeneration && !syncDdpSource();
   ddpGetComments(episodeId).then(function(res) {
     if (!isCurrent()) return;
     if (!pluginState.danmakuEnabled && !isManual) { ddpResetState(); return; }
@@ -1063,6 +1088,7 @@ function ddpFallbackToLocal(allowStale) {
 }
 
 function getCurrentDdpCache() {
+  syncDdpSource();
   if (currentDdpCache === undefined) {
     let stored = ddpReadVideoCache(currentVideoUrl);
     currentDdpCache = stored && stored.document.comments.length ? stored : null;
@@ -1201,7 +1227,7 @@ function discoverDanmakuForVideo(url, loadGeneration, activate) {
   }
 
   let cached = getCurrentDdpCache();
-  if (cached && current.selectedPaths[0] !== 'dandanplay://' + cached.episodeId) {
+  if (cached && current.selectedPaths[0] !== ddpClient.episodePath(cached.episodeId)) {
     ddpUpsertFileListEntry(cached.episodeId, cached.animeTitle, cached.episodeTitle, cached.document, !cached.stale);
   }
 
@@ -1672,6 +1698,7 @@ function registerSidebarHandlers() {
 
   sidebarOnMessage("request-state", function () {
     // Lazy sidebar initialization reads the existing session without rediscovering sources.
+    syncDdpSource(false);
     sidebarPostMessage('danmaku-state', stateSnapshot());
     sidebarPostMessage("danmaku-file-list", pluginState.danmakuFileList);
     sendDanmakuFilterInfo();
@@ -1694,12 +1721,14 @@ function registerSidebarHandlers() {
   sidebarOnMessage("dandanplay-search", function (data) {
     // Validate before advancing generations: an empty request must not cancel a real one.
     if (typeof data.keyword !== 'string' || !data.keyword.trim()) return;
+    syncDdpSource();
+    lastDdpSearchId = data.searchId;
     let generation = ++ddpSearchGeneration;
     ddpBangumiGeneration += 1;
     let searchId = data.searchId;
     var keyword = data.keyword;
     ddpSearchAnime(keyword).then(function(res) {
-      if (generation !== ddpSearchGeneration) return;
+      if (generation !== ddpSearchGeneration || syncDdpSource()) return;
       if (res && res.statusCode === 403) {
         sidebarPostMessage("dandanplay-search-result", { searchId: searchId, animes: [], error: t('ddp_auth_error') });
         return;
@@ -1715,20 +1744,20 @@ function registerSidebarHandlers() {
       }
       sidebarPostMessage("dandanplay-search-result", { searchId: searchId, animes: result.animes, error: null });
     }).catch(function(err) {
-      if (generation !== ddpSearchGeneration) return;
+      if (generation !== ddpSearchGeneration || syncDdpSource()) return;
       console.log('[search] API error: ' + ddpErrStr(err));
       sidebarPostMessage("dandanplay-search-result", { searchId: searchId, animes: [], error: ddpErrStr(err) });
     });
   });
 
   sidebarOnMessage("dandanplay-get-bangumi", function (data) {
-    if (!isDdpId(data.bangumiId)) return;
+    if (!isDdpId(data.bangumiId) || syncDdpSource()) return;
     let generation = ++ddpBangumiGeneration;
     let searchGeneration = ddpSearchGeneration;
     var bangumiId = data.bangumiId;
     var animeTitle = data.animeTitle;
     ddpGetBangumi(bangumiId).then(function(res) {
-      if (generation !== ddpBangumiGeneration || searchGeneration !== ddpSearchGeneration) return;
+      if (generation !== ddpBangumiGeneration || searchGeneration !== ddpSearchGeneration || syncDdpSource()) return;
       if (res && res.statusCode === 403) {
         sidebarPostMessage("dandanplay-bangumi-result", { bangumiId: bangumiId, searchId: data.searchId, animeTitle: animeTitle, episodes: [], error: t('ddp_auth_error') });
         return;
@@ -1742,7 +1771,7 @@ function registerSidebarHandlers() {
       var episodes = result.bangumi.episodes || [];
       sidebarPostMessage("dandanplay-bangumi-result", { bangumiId: bangumiId, searchId: data.searchId, animeTitle: animeTitle, episodes: episodes });
     }).catch(function(err) {
-      if (generation !== ddpBangumiGeneration || searchGeneration !== ddpSearchGeneration) return;
+      if (generation !== ddpBangumiGeneration || searchGeneration !== ddpSearchGeneration || syncDdpSource()) return;
       console.log('[bangumi] API error: ' + ddpErrStr(err));
       sidebarPostMessage("dandanplay-bangumi-result", { bangumiId: bangumiId, searchId: data.searchId, animeTitle: animeTitle, episodes: [], error: ddpErrStr(err) });
     });
@@ -1871,6 +1900,11 @@ event.on("mpv.pause.changed", function () {
 // parameters also include video filters. Property updates handle rotation/crop.
 event.on("mpv.video-out-params.changed", postVideoAspect);
 event.on("mpv.video-params.changed", postVideoAspect);
+
+// Drop old match candidates when returning from IINA's plugin settings.
+event.on("iina.window-main.changed", function (isMain) {
+  if (isMain) syncDdpSource();
+});
 
 event.on("iina.window-fs.changed", function (fullscreen) {
   if (overlayReady) overlayPostMessage("set-fullscreen", { fullscreen: !!fullscreen });

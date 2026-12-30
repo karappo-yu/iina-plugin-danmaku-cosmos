@@ -3519,3 +3519,112 @@ test('Show/Hide Danmaku Overlay menu items synchronize danmakuEnabled, observers
   h.emitEvent('mpv.time-pos.changed', 13.5);
   assert.equal(h.overlayMessages.filter(m => m.name === 'time-update').length, beforeTimeUpdates + 1, 'time observer resumes when shown');
 });
+
+test('custom auto-match uses separate caches across server changes and restores the official cache', async () => {
+  const base = 'http://127.0.0.1:9321/PrivateToken';
+  const h = createHarness(true, true, {dandanplaySource: 'custom', dandanplayCustomBaseUrl: base + '/'});
+  h.setExec(command => Promise.resolve(command === '/bin/mkdir' ? {status: 0} : null));
+  const video = 'file:///videos/C.mp4';
+  h.setFile(ddpCacheFile(video), JSON.stringify({episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'official'}]}));
+  h.readyOverlay();
+  h.setVideo(video);
+  await flushMicrotasks();
+  assert.deepEqual(h.httpRequests, [{method: 'POST', url: base + '/api/v2/match'}]);
+  h.resolveNextHttp({data: {isMatched: true, matches: [{episodeId: 7}]}});
+  await flushMicrotasks();
+  assert.equal(h.httpRequests[1].url, base + '/api/v2/comment/7');
+  h.resolveNextHttp({data: {comments: [{p: '1,1,16777215,1', m: 'custom comment'}]}});
+  await flushMicrotasks();
+  assert.match(loadedComments(h.overlayMessages).at(-1), /custom comment/);
+  assert.equal(h.fileWrites[0].filePath, ddpCacheFile(video, base));
+  assert.doesNotMatch(JSON.stringify([h.fileWrites, h.sidebarMessages, h.overlayMessages, h.logs]), /PrivateToken/);
+  h.preferences.set('dandanplayCustomBaseUrl', base + '2');
+  assert.equal(h.context.getCurrentDdpCache(), null);
+  h.preferences.set('dandanplaySource', 'official');
+  h.setVideo(video);
+  assert.match(loadedComments(h.overlayMessages).at(-1), /official/);
+  h.preferences.set('dandanplaySource', 'custom');
+  h.preferences.set('dandanplayCustomBaseUrl', base);
+  h.setVideo(video);
+  assert.match(loadedComments(h.overlayMessages).at(-1), /custom comment/);
+  assert.equal(h.httpRequests.length, 2);
+});
+
+test('a source switch cancels stale search, episode selection and late comment downloads', async () => {
+  const h = createHarness(true);
+  h.setVideo('file:///videos/C.mp4');
+  h.emitSidebar('dandanplay-search', {keyword: 'first', searchId: 1});
+  h.preferences.set('dandanplayCustomBaseUrl', 'https://danmu.example.com/token');
+  h.preferences.set('dandanplaySource', 'custom');
+  h.resolveNextHttp({data: {animes: [{animeId: 1}]}});
+  await flushMicrotasks();
+  const stale = h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result');
+  assert.deepEqual(stale.data.animes, []);
+  assert.match(stale.data.error, /Source changed/);
+  h.emitSidebar('dandanplay-search', {keyword: 'second', searchId: 2});
+  assert.equal(h.httpRequests[1].url, 'https://danmu.example.com/token/api/v2/search/anime');
+  h.resolveNextHttp({data: {animes: [{animeId: 2}]}});
+  await flushMicrotasks();
+  h.preferences.set('dandanplaySource', 'official');
+  h.emitSidebar('dandanplay-get-bangumi', {bangumiId: '2', searchId: 2});
+  assert.equal(h.httpRequests.length, 2);
+  h.emitSidebar('dandanplay-select-episode', {episodeId: 8});
+  assert.equal(h.httpRequests[2].url, 'https://api.dandanplay.net/api/v2/comment/8');
+  h.preferences.set('dandanplaySource', 'custom');
+  h.resolveNextHttp({data: {comments: [{p: '1,1,16777215,1', m: 'stale'}]}});
+  await flushMicrotasks();
+  assert.equal(h.context.getCurrentDdpCache(), null);
+  assert.equal(h.fileWrites.length, 0);
+  assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
+});
+
+test('IINA host rejection and server errors never echo a custom token to logs or UI', async () => {
+  const h = createHarness(true, false, {
+    dandanplaySource: 'custom', dandanplayCustomBaseUrl: 'https://danmu.example.com/PrivateToken'
+  });
+  h.emitSidebar('dandanplay-search', {keyword: 'test', searchId: 1});
+  h.rejectNextHttp({statusCode: 401, text: 'Bad PrivateToken'});
+  await flushMicrotasks();
+  assert.match(h.sidebarMessages.at(-1).data.error, /401/);
+  h.context.iina.http.get = url => { throw new Error('URL ' + url + ' is not allowed.'); };
+  h.emitSidebar('dandanplay-search', {keyword: 'test', searchId: 2});
+  await flushMicrotasks();
+  assert.match(h.sidebarMessages.at(-1).data.error, /allowedDomains/);
+  assert.doesNotMatch(JSON.stringify([h.logs, h.sidebarMessages, h.osdMessages]), /PrivateToken/);
+});
+
+test('returning from plugin settings clears old matches without interrupting playback', async () => {
+  const h = createHarness(true);
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  h.emitSidebar('dandanplay-trigger-match');
+  await flushMicrotasks();
+  h.resolveNextHttp({data: {isMatched: false, matches: [{episodeId: 7}]}});
+  await flushMicrotasks();
+  assert.equal(h.context.pluginState.dandanplayState.matches.length, 1);
+  const before = loadedComments(h.overlayMessages);
+  assert.match(before.at(-1), /A comment/);
+  h.preferences.set('dandanplaySource', 'custom');
+  h.preferences.set('dandanplayCustomBaseUrl', 'http://localhost:9321');
+  h.emitEvent('iina.window-main.changed', true);
+  assert.equal(h.context.pluginState.dandanplayState.matches, null);
+  assert.deepEqual(loadedComments(h.overlayMessages), before);
+  assert.equal(h.httpRequests.length, 1);
+  h.emitSidebar('dandanplay-trigger-match');
+  await flushMicrotasks();
+  assert.equal(h.httpRequests[1].url, 'http://localhost:9321/api/v2/match');
+});
+
+test('switching servers during hashing cannot send the video metadata to the new server', async () => {
+  const h = createHarness(true);
+  h.setVideo('file:///videos/C.mp4');
+  let finishHash;
+  h.setExec(() => new Promise(resolve => { finishHash = resolve; }));
+  h.emitSidebar('dandanplay-trigger-match');
+  h.preferences.set('dandanplaySource', 'custom');
+  h.preferences.set('dandanplayCustomBaseUrl', 'http://localhost:9321');
+  finishHash({status: 0, stdout: '00000000000000000000000000000000 1243'});
+  await flushMicrotasks();
+  assert.equal(h.httpRequests.length, 0);
+  assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
+});

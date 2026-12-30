@@ -7,6 +7,7 @@
     "name": "karappo-yu"
   },
   "entry": "main.js",
+  "preferencesPage": "preferences.html",
   "permissions": [
     "show-osd",
     "video-overlay",
@@ -18,7 +19,9 @@
   },
   "allowedDomains": [
     "api.dandanplay.net",
-    "*.dandanplay.net"
+    "*.dandanplay.net",
+    "127.0.0.1",
+    "localhost"
   ],
   "preferenceDefaults": {
     "danmakuEnabled": true,
@@ -36,6 +39,8 @@
     "danmakuFontFamily": "",
     "danmakuFontWeight": "500",
     "stylePreset": "nico",
+    "dandanplaySource": "official",
+    "dandanplayCustomBaseUrl": "",
     "dandanplayAppId": "",
     "dandanplayAppSecret": "",
     "dandanplayAutoNetwork": false,
