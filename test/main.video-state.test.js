@@ -4054,6 +4054,41 @@ test('a combined custom miss tries filename once, then aggregates and retries wi
   assert.equal(h.httpRequests.at(-1).url, movieApi + 'comment/9');
 });
 
+test('picker normalizes whitespace before the video extension like its input field', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  h.setVideo('file:///videos/Show%20.mkv');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.runTimers(0);
+  h.readyPicker();
+  assert.equal(h.pickerMessages.at(-1).fileName, 'Show');
+});
+
+test('source edits restore discovered local comments only for interrupted automatic loading', async () => {
+  for (const phase of ['matching', 'picker', 'selection', 'manual']) {
+    const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+    h.readyOverlay();
+    h.setVideo('file:///videos/A.mp4');
+    if (phase === 'manual') h.emitSidebar('dandanplay-trigger-match');
+    if (phase === 'picker') {
+      h.resolveNextHttp(exactMatch);
+      await flushMicrotasks();
+      h.runTimers(0);
+      h.readyPicker();
+    }
+    h.preferences.set('dandanplaySources', []);
+    h.emitEvent('iina.window-main.changed', true);
+    if (phase === 'selection') h.emitSidebar('select-danmaku-file', {path: '/videos/B.xml'});
+    if (phase !== 'picker') h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.equal(h.picker.isOpen(), false);
+    const loaded = loadedComments(h.overlayMessages);
+    assert.equal(loaded.length, phase === 'manual' ? 0 : 1, phase);
+    if (loaded.length) assert.match(loaded[0], phase === 'selection' ? /B comment/ : /A comment/);
+  }
+});
+
 test('closing the picker during rematch keeps sidebar choices and restores local playback', async () => {
   for (const action of ['native', 'skip', 'disable']) {
     const h = createHarness(true, true, {dandanplaySources: [movieSource]});

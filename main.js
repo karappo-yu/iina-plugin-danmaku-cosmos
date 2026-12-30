@@ -146,6 +146,7 @@ let videoDiscoveryTimer = null;
 // Undefined until discovery. A missing entry is cached as null for this video.
 let currentDdpCache;
 let ddpRequestGeneration = 0;
+let ddpRequestOrigin;
 let ddpSearchGeneration = 0;
 let videoSeekInProgress = false;
 let previewPausedSeek = false;
@@ -914,6 +915,7 @@ function ddpSyncState(resetSearch = false) {
 
 function ddpResetState(notify = true) {
   matchPicker.close();
+  ddpRequestOrigin = undefined;
   ddpRequestGeneration += 1;
   ddpSearchGeneration += 1;
   ddpBangumiGeneration += 1;
@@ -952,10 +954,24 @@ function sourceInfo(source) {
 function syncDdpSources(notify = true) {
   const sources = readDdpSources();
   if (JSON.stringify(sources) === JSON.stringify(activeDdpSources)) return false;
+  const status = pluginState.dandanplayState.status;
+  const interruptedAutoLoad = matchPicker.isActive() || (ddpRequestOrigin === DDP_LOAD_ORIGIN.AUTO &&
+    (status === 'matching' || status === 'loading'));
   activeDdpSources = sources;
   ddpSourceGeneration += 1;
   currentDdpCache = undefined;
   ddpResetState(notify);
+  if (interruptedAutoLoad) {
+    // Source edits can first be observed on an HTTP callback. Resume local
+    // playback on the main loop unless another selection has taken over.
+    const generation = ddpRequestGeneration;
+    setTimeout(() => {
+      if (generation === ddpRequestGeneration && videoDiscoveryTimer === null && pluginState.danmakuEnabled &&
+          !pluginState.currentDanmakuStatus.isLoaded && !pluginState.danmakuFileList.selectedPaths.length) {
+        loadFirstLocalDanmaku();
+      }
+    }, 0);
+  }
   if (lastDdpSearchId !== undefined) {
     sidebarPostMessage('dandanplay-search-result', {
       searchId: lastDdpSearchId, animes: [], error: t('ddp_source_changed')
@@ -990,6 +1006,7 @@ async function ddpResponse(source, request) {
 
 function startDdpRequest(origin, videoUrl, loadGeneration) {
   matchPicker.close();
+  ddpRequestOrigin = origin;
   const generation = ++ddpRequestGeneration;
   return function isCurrent() {
     if (generation !== ddpRequestGeneration || videoUrl !== currentVideoUrl ||
@@ -1164,7 +1181,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
     commitDdpState({status: 'matched', matches: candidates});
     ddpSyncState();
     if (!manual && matchPicker.show({
-      fileName: byName.fileName, matches: candidates, isCurrent,
+      fileName: byName.fileName.trim(), matches: candidates, isCurrent,
       singleSourceName: activeDdpSources.length === 1 ? activeDdpSources[0].name : '',
       onMatches(matches) {
         commitDdpState({matches});
