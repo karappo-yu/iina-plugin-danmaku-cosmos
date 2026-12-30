@@ -891,8 +891,12 @@ function loadFirstLocalDanmaku() {
   return false;
 }
 
-function ddpSyncState() {
+function ddpSyncState(resetSearch = false) {
+  const source = sourceForSelection(pluginState.dandanplayState.sourceId);
   sidebarPostMessage("dandanplay-status", {
+    hasSources: activeDdpSources.length > 0,
+    sourceName: source ? source.name : '',
+    resetSearch,
     status: pluginState.dandanplayState.status,
     episodeId: pluginState.dandanplayState.episodeId,
     sourceId: pluginState.dandanplayState.sourceId,
@@ -915,7 +919,7 @@ function ddpResetState(notify = true) {
     matches: null,
     matchType: ''
   }});
-  if (notify) ddpSyncState();
+  if (notify) ddpSyncState(true);
 }
 
 // Only a generation-scoped ID and a display name cross the sidebar bridge.
@@ -1023,7 +1027,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
   commitState({dandanplayState: {
     status: 'matching',
     episodeId: null,
-    sourceId: null,
+    sourceId: ddpSourceId(activeDdpSources[0]),
     error: '',
     matches: null,
     matchType: ''
@@ -1044,6 +1048,10 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
         ddpSyncState();
         return loadDdpCache(cached);
       }
+    }
+    if (source !== activeDdpSources[0]) {
+      commitDdpState({sourceId: ddpSourceId(source)});
+      ddpSyncState();
     }
     let match, converted;
     try {
@@ -1089,16 +1097,18 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
 
 function ddpUpsertFileListEntry(episodeId, animeTitle, episodeTitle, converted, fresh, source) {
   var virtualPath = ddpClient.episodePath(episodeId, source.baseUrl);
-  const prefix = activeDdpSources.length > 1 ? '[' + source.name + '] ' : '';
-  var displayName = prefix + (animeTitle || 'DanDanPlay') + ' - ' + (episodeTitle || '') + (fresh ? '' : t('cache_stale')) + ' 🌐';
+  const displayName = (animeTitle || source.name) + ' - ' + (episodeTitle || '') + (fresh ? '' : t('cache_stale')) + ' 🌐';
   let doc = converted && converted.sourceType ? converted : parseDanmakuSource(converted, virtualPath, 'dandanplay');
   danmakuCache[virtualPath] = Object.freeze(Object.assign({}, doc, {path: virtualPath}));
 
   let files = pluginState.danmakuFileList.jsonFiles;
-  let existing = files.find(function (entry) { return entry.path === virtualPath; });
-  let next = existing ? files.map(function (entry) {
-    return entry === existing ? Object.assign({}, entry, {filename: displayName}) : entry;
-  }) : files.concat({path: virtualPath, filename: displayName, relativePath: source.name + ' #' + episodeId, type: 'DDP'});
+  // Keep the protocol type for local-file filtering. Only the official
+  // service uses the DDP badge, including when replaying cached comments.
+  const entry = {path: virtualPath, filename: displayName, relativePath: source.name + ' #' + episodeId,
+    type: 'DDP', sourceName: source.baseUrl === null ? '' : source.name};
+  const index = files.findIndex(item => item.path === virtualPath);
+  const next = files.slice();
+  next[index < 0 ? files.length : index] = entry;
   commitState({danmakuFileList: Object.assign({}, pluginState.danmakuFileList, {jsonFiles: next})}, false);
   return virtualPath;
 }
@@ -1809,21 +1819,39 @@ function registerSidebarHandlers() {
 
   sidebarOnMessage("dandanplay-search", async function (data) {
     if (typeof data.keyword !== 'string' || !data.keyword.trim()) return;
-    syncDdpSources();
+    // A preference change discovered here cancels the previous query only.
+    if (syncDdpSources(false)) ddpSyncState();
     const searchId = data.searchId;
     lastDdpSearchId = searchId;
     const generation = ++ddpSearchGeneration;
     ddpBangumiGeneration += 1;
-    // Parallel requests, ordered results. A failed server cannot hide hits from others.
-    const groups = await Promise.all(activeDdpSources.map(async source => {
+    // Publish each completed batch without waiting for slower servers.
+    // Only display names and opaque source IDs can cross the sidebar bridge.
+    const sources = activeDdpSources;
+    const pending = new Set(sources);
+    function reportProgress(animes) {
+      sidebarPostMessage('dandanplay-search-progress', {
+        searchId, total: sources.length, pending: Array.from(pending, source => source.name), animes
+      });
+    }
+    if (sources.length) reportProgress([]);
+    const groups = await Promise.all(sources.map(async (source, priority) => {
+      let animes = [];
+      let error;
       try {
         const result = await ddpResponse(source, ddpClient.searchAnime(source.baseUrl, data.keyword));
-        const animes = Array.isArray(result.animes) ? result.animes : [];
-        return {animes: animes.filter(anime => anime && isDdpId(anime.animeId))
-          .map(({animeId, animeTitle}) => Object.assign({animeId, animeTitle}, sourceInfo(source)))};
+        const hits = Array.isArray(result.animes) ? result.animes : [];
+        const info = sourceInfo(source);
+        animes = hits.filter(anime => anime && isDdpId(anime.animeId))
+          .map(({animeId, animeTitle}) => Object.assign({animeId, animeTitle, priority}, info));
       } catch (err) {
-        return {animes: [], error: ddpErrStr(err)};
+        error = ddpErrStr(err);
       }
+      pending.delete(source);
+      if (pending.size && generation === ddpSearchGeneration && !syncDdpSources()) {
+        reportProgress(animes);
+      }
+      return {animes, error};
     }));
     if (generation !== ddpSearchGeneration || syncDdpSources()) return;
     const animes = groups.flatMap(group => group.animes);

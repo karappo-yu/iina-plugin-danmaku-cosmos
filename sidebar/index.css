@@ -704,6 +704,10 @@ input[type="color"]::-webkit-color-swatch {
 
 .danmaku-file-type-tag {
   flex-shrink: 0;
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 1px 4px;
   border-radius: var(--radius-tag);
   background: var(--tag-bg);
@@ -807,6 +811,56 @@ input[type="color"]::-webkit-color-swatch {
   color: var(--secondary-label);
 }
 
+[data-network-control][hidden] {
+  display: none;
+}
+
+#ddp-auto-network-row[hidden] + .toggle-row {
+  border-top: none;
+}
+
+.network-progress:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 2px;
+  font-size: 11px;
+  color: var(--secondary-label);
+  overflow-wrap: anywhere;
+}
+
+.network-progress::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: network-spin 0.8s linear infinite;
+}
+
+@keyframes network-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .network-progress::before { animation: none; }
+}
+
+#dandanplay-search-message {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#dandanplay-search-count {
+  margin-left: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .dandanplay-error {
   margin-top: 8px;
   padding: 6px 9px;
@@ -859,6 +913,7 @@ input[type="color"]::-webkit-color-swatch {
 
 .dandanplay-search-result-title,
 .dandanplay-match-title {
+  overflow-wrap: anywhere;
   font-weight: 500;
   margin-bottom: 2px;
 }

@@ -36,6 +36,14 @@ function createSidebar() {
       },
       closest() { return this; }, querySelectorAll() { return []; }, querySelector(selector) { return this.children.find(child => child.tagName.toLowerCase() === selector) || null; },
       appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
+      insertBefore(child, before) {
+        if (!before) return this.appendChild(child);
+        const index = this.children.indexOf(before);
+        assert.notEqual(index, -1);
+        this.children.splice(index, 0, child);
+        child.parentNode = this;
+        return child;
+      },
       remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this); this.parentNode = null; },
       getAttribute(name) { return attributes[name]; },
       setAttribute(name, value) { attributes[name] = String(value); },
@@ -71,6 +79,7 @@ function createSidebar() {
     }
     const attrs = Object.fromEntries(Array.from(attrText.matchAll(/([\w-]+)="([^"]*)"/g), m => [m[1], m[2]]));
     const el = element(tag.toUpperCase(), attrs);
+    el.hidden = /\shidden(?:\s|$)/.test(attrText);
     for (const [k, v] of Object.entries(attrs)) {
       if (k.startsWith('data-')) el.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v;
     }
@@ -965,4 +974,107 @@ test('identical anime IDs expand and select episodes only on their originating s
   const selection = h.messages.findLast(m => m.name === 'dandanplay-select-episode').data;
   assert.equal(selection.sourceId, '0-1');
   assert.equal(selection.episodeId, 9);
+});
+
+test('sidebar badges distinguish a custom source, official DDP and local files', () => {
+  const h = createSidebar();
+  h.emit('danmaku-file-list', {
+    selectedPaths: ['/custom'],
+    xmlFiles: [{path: '/local', filename: 'C', type: 'XML'}],
+    jsonFiles: [{path: '/custom', filename: 'A', type: 'DDP', sourceName: '美剧'},
+      {path: '/official', filename: 'B', type: 'DDP', sourceName: ''},
+      {path: '/local2', filename: 'D', type: 'JSON'}]
+  });
+  const rows = h.elements.get('danmaku-file-list-container').children[0].children;
+  assert.deepEqual(rows.map(row => row.children[2].textContent), ['美剧', 'DDP', 'XML', 'JSON']);
+  assert.equal(rows[0].children[2].title, '美剧');
+});
+
+test('slow source results insert by priority without replacing an already expanded show', () => {
+  const h = createSidebar();
+  const get = id => h.elements.get('dandanplay-search-' + id);
+  const list = get('results-list');
+  list.querySelectorAll = () => list.children;
+  get('input').value = 'Show';
+  get('go-btn').fire('click');
+  assert.equal(get('progress').hidden, false);
+  assert.match(get('message').textContent, /正在搜索/);
+  h.flush();
+  const {searchId} = h.messages.findLast(m => m.name === 'dandanplay-search').data;
+  const fast = {animeId: 5, animeTitle: 'Show', sourceName: '美剧', sourceId: '0-1', priority: 1};
+  const slow = {...fast, sourceName: 'DanDanPlay', sourceId: '0-0', priority: 0};
+  h.emit('dandanplay-search-progress', {searchId, total: 2, pending: ['DanDanPlay'], animes: [fast]});
+  assert.match(get('message').textContent, /DanDanPlay/);
+  assert.equal(get('count').textContent, '1 / 2');
+  const row = list.children[0];
+  row.fire('click');
+  const request = h.messages.findLast(m => m.name === 'dandanplay-get-bangumi').data;
+  h.emit('dandanplay-bangumi-result', {...request, episodes: [{episodeId: 9, episodeTitle: 'Nine'}]});
+  h.emit('dandanplay-search-result', {searchId, animes: [slow, {...slow, animeId: 6}, fast]});
+  assert.equal(get('progress').hidden, true);
+  assert.deepEqual(list.children.map(n => n.dataset.animeId), ['5', '6', '5']);
+  assert.equal(list.children[2], row);
+  assert.match(get('results-header').textContent, /\(3\)/);
+  row._epList.children[0].fire('click');
+  assert.equal(h.messages.at(-1).data.sourceId, fast.sourceId);
+  assert.equal(h.messages.at(-1).data.episodeId, 9);
+});
+
+test('search progress ends on error or reset and ignores stale messages', () => {
+  const h = createSidebar();
+  const get = id => h.elements.get('dandanplay-search-' + id);
+  const search = keyword => {
+    get('input').value = keyword;
+    get('go-btn').fire('click');
+    h.flush();
+    return h.messages.findLast(m => m.name === 'dandanplay-search').data.searchId;
+  };
+  const stale = search('First');
+  const searchId = search('Second');
+  h.emit('dandanplay-search-progress', {searchId, pending: ['美剧'], total: 1, animes: []});
+  assert.equal(get('count').textContent, '');
+  h.emit('dandanplay-search-progress', {searchId: stale, pending: ['Old'], total: 1, animes: []});
+  h.emit('dandanplay-search-result', {searchId: stale, error: 'Old'});
+  assert.match(get('message').textContent, /美剧/);
+  assert.equal(get('progress').hidden, false);
+  h.emit('dandanplay-search-result', {searchId, error: 'Timeout'});
+  assert.equal(get('progress').hidden, true);
+  assert.equal(get('results-list').children[0].textContent, 'Timeout');
+  const cancelled = search('Third');
+  h.emit('dandanplay-status', {status: 'idle', resetSearch: true, hasSources: true});
+  h.emit('dandanplay-search-result', {searchId: cancelled, animes: [{animeId: 1}]});
+  assert.equal(get('progress').hidden, true);
+  assert.equal(get('results-list').children.length, 0);
+});
+
+test('disabling all sources hides the network controls and leaves local add available', () => {
+  const h = createSidebar();
+  const get = id => h.elements.get(id);
+  const controls = ['dandanplay-search-btn', 'dandanplay-match-btn', 'dandanplay-section', 'ddp-auto-network-row'].map(get);
+  assert.ok(controls.every(node => node.hidden));
+  const status = (hasSources, status = 'idle') =>
+    h.emit('dandanplay-status', {hasSources, status, sourceName: '美剧', autoNetwork: true});
+  status(true, 'matching');
+  assert.ok(controls.every(node => !node.hidden));
+  const progress = get('dandanplay-match-progress');
+  assert.equal(progress.hidden, false);
+  assert.match(progress.textContent, /匹配.*美剧/);
+  status(true, 'loading');
+  assert.match(progress.textContent, /下载弹幕.*美剧/);
+  get('dandanplay-search-input').value = 'Show';
+  get('dandanplay-search-go-btn').fire('click');
+  status(false);
+  h.flush();
+  assert.equal(progress.hidden, true);
+  assert.equal(get('dandanplay-search-progress').hidden, true);
+  assert.equal(get('dandanplay-search-panel').style.display, 'none');
+  assert.ok(controls.every(node => node.hidden));
+  assert.ok(!h.messages.some(m => m.name === 'dandanplay-search'));
+  assert.equal(get('danmaku-file-add-btn').hidden, false);
+  get('danmaku-file-add-btn').fire('click');
+  assert.equal(h.messages.at(-1).name, 'danmaku-file-add');
+  status(true);
+  assert.ok(controls.every(node => !node.hidden));
+  assert.equal(get('ddp-auto-network').checked, true);
+  assert.ok(!h.messages.some(m => m.name === 'dandanplay-set-auto-network'));
 });

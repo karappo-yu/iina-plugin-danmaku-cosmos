@@ -63,6 +63,11 @@ var tabFilter = document.getElementById("tab-filter");
 var tabButtons = document.querySelectorAll(".tabbar .tab");
 var fileAddBtn = document.getElementById("danmaku-file-add-btn");
 
+const networkControls = document.querySelectorAll('[data-network-control]');
+const matchProgress = document.getElementById('dandanplay-match-progress');
+const searchProgress = document.getElementById('dandanplay-search-progress');
+const searchMessage = document.getElementById('dandanplay-search-message');
+const searchCount = document.getElementById('dandanplay-search-count');
 var ddpError = document.getElementById("dandanplay-error");
 var ddpMatches = document.getElementById("dandanplay-matches");
 var ddpMatchesList = document.getElementById("dandanplay-matches-list");
@@ -78,6 +83,7 @@ var ddpSearchResultsWrapper = document.getElementById("dandanplay-search-results
 var ddpAutoNetwork = document.getElementById("ddp-auto-network");
 
 var ddpState = {
+  hasSources: true,
   status: 'idle',
   episodeId: null,
   error: null,
@@ -126,7 +132,8 @@ function createFileItem(fileInfo, isChecked) {
   if (fileInfo.type) {
     var tag = document.createElement('span');
     tag.className = 'danmaku-file-type-tag';
-    tag.textContent = fileInfo.type;
+    tag.textContent = fileInfo.sourceName || fileInfo.type;
+    if (fileInfo.sourceName) tag.title = fileInfo.sourceName;
     item.appendChild(tag);
   }
 
@@ -231,6 +238,9 @@ var i18n = {
     canvas_renderer: "Use Canvas renderer",
     danmaku_force_simplified: "Force Simplified Chinese",
     danmaku_auto_offset: "Auto set intro offset",
+    searching: "Searching…",
+    matching: "Matching…",
+    downloading: "Downloading comments…",
     search_results: "Search Results",
     click_load_episodes: "Click to load episodes",
     loading_episodes: "Loading episodes...",
@@ -297,6 +307,9 @@ var i18n = {
     canvas_renderer: "Canvas \u63cf\u753b\u3092\u4f7f\u7528",
     danmaku_force_simplified: "\u7c21\u4f53\u5b57\u306b\u5f37\u5236\u5909\u63db",
     danmaku_auto_offset: "\u30aa\u30d5\u30bb\u30c3\u30c8\u81ea\u52d5\u8a2d\u5b9a",
+    searching: "検索中…",
+    matching: "照合中…",
+    downloading: "コメントを取得中…",
     search_results: "\u691c\u7d22\u7d50\u679c",
     click_load_episodes: "\u30af\u30ea\u30c3\u30af\u3057\u3066\u8a71\u6570\u3092\u8868\u793a",
     loading_episodes: "\u8a71\u6570\u3092\u8aad\u307f\u8fbc\u307f\u4e2d...",
@@ -363,6 +376,9 @@ var i18n = {
     canvas_renderer: "\u4f7f\u7528 Canvas \u6e32\u67d3",
     danmaku_force_simplified: "\u5f3a\u5236\u8f6c\u6362\u7b80\u4f53", 
     danmaku_auto_offset: "\u81ea\u52a8\u8bbe\u7f6e\u7247\u5934\u504f\u79fb", 
+    searching: "正在搜索…",
+    matching: "正在匹配…",
+    downloading: "正在下载弹幕…",
     search_results: "\u641c\u7d22\u7ed3\u679c",
     click_load_episodes: "\u70b9\u51fb\u52a0\u8f7d\u96c6\u6570\u5217\u8868",
     loading_episodes: "\u6b63\u5728\u52a0\u8f7d\u96c6\u6570...",
@@ -1182,6 +1198,12 @@ var ddpMatchesExpanded = false;
 
 function ddpUpdateUI() {
   try {
+    const busy = ddpState.status === 'matching' || ddpState.status === 'loading';
+    matchProgress.hidden = !busy;
+    if (busy) {
+      const action = t(ddpState.status === 'matching' ? 'matching' : 'downloading');
+      matchProgress.textContent = action + (ddpState.sourceName ? ' ' + ddpState.sourceName : '');
+    }
     if (ddpError) {
       ddpError.style.display = (ddpState.status === 'error' || ddpState.status === 'no-match') ? '' : 'none';
       if (ddpState.error && (ddpState.status === 'error' || ddpState.status === 'no-match')) {
@@ -1284,25 +1306,33 @@ function releasePendingBangumiItem(except) {
   if (item._epSub) item._epSub.textContent = t('click_load_episodes');
 }
 
+function clearSearch() {
+  if (ddpSearchTimer !== null) clearTimeout(ddpSearchTimer);
+  ddpSearchTimer = null;
+  releasePendingBangumiItem();
+  searchProgress.hidden = true;
+  ddpSearchResults.innerHTML = '';
+  ddpSearchResults.style.display = '';
+  ddpSearchResultsWrapper.style.display = 'none';
+  ddpSearchResultsToggle.style.display = 'none';
+  ddpSearchResultsArrow.textContent = '▼';
+}
+
+function showSearchProgress(pending, total) {
+  searchMessage.textContent = t('searching') + (pending.length ? ' ' + pending.join(' · ') : '');
+  searchMessage.title = searchMessage.textContent;
+  searchCount.textContent = total > 1 ? (total - pending.length) + ' / ' + total : '';
+  searchProgress.hidden = false;
+}
+
 function ddpDoSearch() {
-  var keyword = ddpSearchInput ? ddpSearchInput.value.trim() : '';
-  if (!keyword) return;
-  let searchId = ++ddpSearchId;
-  ddpPendingBangumiItem = null;
-  if (ddpSearchTimer) clearTimeout(ddpSearchTimer);
-  if (ddpSearchResults) {
-    ddpSearchResults.innerHTML = '';
-    ddpSearchResults.style.display = '';
-    if (ddpSearchResultsWrapper) ddpSearchResultsWrapper.style.display = '';
-    if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = 'none';
-    var loadingEl = document.createElement('div');
-    loadingEl.style.cssText = 'font-size:11px;opacity:0.5;padding:4px';
-    loadingEl.textContent = '...';
-    ddpSearchResults.appendChild(loadingEl);
-  }
-  if (ddpSearchResultsArrow) ddpSearchResultsArrow.textContent = '\u25B6';
+  const keyword = ddpSearchInput.value.trim();
+  if (!keyword || !ddpState.hasSources) return;
+  const searchId = ++ddpSearchId;
+  clearSearch();
+  showSearchProgress([], 0);
   ddpSearchTimer = setTimeout(function() {
-    iina.postMessage("dandanplay-search", { keyword: keyword, searchId: searchId });
+    iina.postMessage("dandanplay-search", {keyword, searchId});
     ddpSearchTimer = null;
   }, 500);
 }
@@ -1323,6 +1353,16 @@ if (ddpSearchInput) {
 
 onPluginMessage("dandanplay-status", function (data) {
   try {
+    if (data.hasSources !== undefined) {
+      ddpState.hasSources = data.hasSources;
+      networkControls.forEach(control => { control.hidden = !data.hasSources; });
+    }
+    if (!ddpState.hasSources || (data.resetSearch && !searchProgress.hidden)) {
+      ++ddpSearchId;
+      clearSearch();
+    }
+    if (!ddpState.hasSources) ddpSearchPanel.style.display = 'none';
+    if (data.sourceName !== undefined) ddpState.sourceName = data.sourceName;
     if (data.status !== undefined) ddpState.status = data.status;
     // Reset the previous video's expanded panel so reopening can trigger matching.
     if (data.status === 'idle') {
@@ -1339,83 +1379,86 @@ onPluginMessage("dandanplay-status", function (data) {
   } catch (e) {}
 });
 
-onPluginMessage("dandanplay-search-result", function (data) {
-  if (data.searchId !== ddpSearchId) return;
-  try {
-    if (!ddpSearchResults) {
+function createSearchResult(anime) {
+  var item = document.createElement('div');
+  item.className = 'dandanplay-search-result-item';
+  item.dataset.animeId = String(anime.animeId);
+  item.dataset.sourceId = anime.sourceId || '';
+  item.setAttribute('data-clickable', '');
+
+  var title = document.createElement('div');
+  title.className = 'dandanplay-search-result-title';
+  title.textContent = (anime.sourceName ? '[' + anime.sourceName + '] ' : '') + (anime.animeTitle || '\u2014');
+
+  var sub = document.createElement('div');
+  sub.className = 'dandanplay-search-result-episodes';
+  sub.textContent = t('click_load_episodes');
+
+  item.appendChild(title);
+  item.appendChild(sub);
+  item._epSub = sub;
+
+  item.addEventListener('click', function () {
+    if (item._epList) {
+      item._epList.style.display = item._epList.style.display === 'none' ? '' : 'none';
       return;
     }
-    ddpSearchResults.innerHTML = '';
-    if (ddpSearchResultsWrapper) ddpSearchResultsWrapper.style.display = '';
+    if (item._epLoading) return;
+    releasePendingBangumiItem(item);
+    item._epLoading = true;
+    ddpPendingBangumiItem = item;
+    sub.textContent = t('loading_episodes');
+    iina.postMessage("dandanplay-get-bangumi", { bangumiId: String(anime.animeId), animeTitle: anime.animeTitle,
+      sourceId: anime.sourceId, searchId: ddpSearchId });
+  });
+  return item;
+}
 
-    if (data && data.error) {
-      if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = 'none';
-      var errEl = document.createElement('div');
-      errEl.className = 'dandanplay-error';
-      errEl.textContent = data.error;
-      ddpSearchResults.appendChild(errEl);
-      return;
+// Insert new sources in priority order. Never replace a row the user may
+// already have expanded while another server was still searching.
+function addSearchResults(animes) {
+  if (!animes.length) return;
+  const list = ddpSearchResults;
+  const existing = Array.from(list.children);
+  const seen = new Set(existing.map(row => row.dataset.sourceId));
+  let previousSource;
+  let before;
+  for (const anime of animes) {
+    const source = anime.sourceId || '';
+    if (seen.has(source)) continue;
+    if (previousSource !== source) {
+      previousSource = source;
+      before = existing.find(row => row._priority > anime.priority);
     }
-
-    var animes = (data && data.animes) || [];
-    if (animes.length === 0) {
-      if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = 'none';
-      var emptyEl = document.createElement('div');
-      emptyEl.style.cssText = 'font-size:11px;opacity:0.5;padding:4px';
-      emptyEl.textContent = '\u2014';
-      ddpSearchResults.appendChild(emptyEl);
-      return;
-    }
-
-    if (ddpSearchResultsHeader) ddpSearchResultsHeader.textContent = t('search_results') + ' (' + animes.length + ')';
-    if (ddpSearchResultsArrow) ddpSearchResultsArrow.textContent = '\u25BC';
-    if (ddpSearchResultsToggle) ddpSearchResultsToggle.style.display = '';
-    ddpSearchResults.style.display = '';
-
-    for (var i = 0; i < animes.length; i++) {
-      (function(anime) {
-        var item = document.createElement('div');
-        item.className = 'dandanplay-search-result-item';
-        item.dataset.animeId = String(anime.animeId);
-        item.dataset.sourceId = anime.sourceId || '';
-        item.setAttribute('data-clickable', '');
-
-        var title = document.createElement('div');
-        title.className = 'dandanplay-search-result-title';
-        title.textContent = (anime.sourceName ? '[' + anime.sourceName + '] ' : '') + (anime.animeTitle || '\u2014');
-
-        var sub = document.createElement('div');
-        sub.className = 'dandanplay-search-result-episodes';
-        sub.textContent = t('click_load_episodes');
-
-        item.appendChild(title);
-        item.appendChild(sub);
-        item._epSub = sub;
-
-        item.addEventListener('click', function () {
-          if (item._epList) {
-            item._epList.style.display = item._epList.style.display === 'none' ? '' : 'none';
-            return;
-          }
-          if (item._epLoading) return;
-          releasePendingBangumiItem(item);
-          item._epLoading = true;
-          ddpPendingBangumiItem = item;
-          sub.textContent = t('loading_episodes');
-          iina.postMessage("dandanplay-get-bangumi", { bangumiId: String(anime.animeId), animeTitle: anime.animeTitle,
-            sourceId: anime.sourceId, searchId: ddpSearchId });
-        });
-
-        ddpSearchResults.appendChild(item);
-      })(animes[i]);
-    }
-  } catch (e) {
-    ddpSearchResults.innerHTML = '';
-    var errEl = document.createElement('div');
-    errEl.className = 'dandanplay-error';
-    errEl.textContent = t('render_error');
-    ddpSearchResults.appendChild(errEl);
+    const row = createSearchResult(anime);
+    row._priority = anime.priority;
+    if (before) list.insertBefore(row, before);
+    else list.appendChild(row);
   }
+  ddpSearchResultsWrapper.style.display = '';
+  ddpSearchResultsToggle.style.display = '';
+  ddpSearchResultsHeader.textContent = t('search_results') + ' (' + list.children.length + ')';
+}
+
+onPluginMessage('dandanplay-search-progress', function (data) {
+  if (searchProgress.hidden || data.searchId !== ddpSearchId) return;
+  showSearchProgress(data.pending, data.total);
+  addSearchResults(data.animes);
+});
+
+onPluginMessage("dandanplay-search-result", function (data) {
+  if (!ddpState.hasSources || data.searchId !== ddpSearchId) return;
+  searchProgress.hidden = true;
+  if (data.error || !Array.isArray(data.animes) || !data.animes.length) {
+    clearSearch();
+    ddpSearchResultsWrapper.style.display = '';
+    const message = document.createElement('div');
+    message.className = 'dandanplay-error';
+    message.textContent = data.error || t('render_error');
+    ddpSearchResults.appendChild(message);
+    return;
+  }
+  addSearchResults(data.animes);
 });
 
 onPluginMessage("dandanplay-bangumi-result", function (data) {
