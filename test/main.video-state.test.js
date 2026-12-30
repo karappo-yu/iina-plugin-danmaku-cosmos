@@ -69,11 +69,16 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
   let chooseFileHandler = () => Promise.resolve(chosenFile);
   const overlayMessages = [];
   const httpRequests = [];
+  const matchBodies = [];
+  const pickerMessages = [];
+  const pickerHandlers = new Map();
+  let pickerOpen = false;
   const pendingHttp = [];
   const timers = new Map();
   let timerId = 0;
   const mpvValues = { speed: 1, 'time-pos': 0, duration: 0 };
-  let execHandler = () => Promise.resolve(null);
+  let execHandler = command => Promise.resolve(command === '/bin/bash'
+    ? {status: 0, stdout: '0123456789abcdef0123456789abcdef 1243'} : null);
   const fileWrites = [];
   const preferences = new Map([
     ...Object.entries(require('../Info.json').preferenceDefaults),
@@ -105,6 +110,19 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
     return JSON.parse(data.__encoded ? decodeURIComponent(data.__encoded) : JSON.stringify(data));
   }
   const iina = {
+    standaloneWindow: {
+      loadFile(name) {
+        assert.equal(name, 'match-picker/index.html');
+        assert.ok(fs.existsSync(path.join(__dirname, '..', name)));
+        pickerHandlers.clear();
+      },
+      setProperty() {},
+      open() { pickerOpen = true; },
+      close() { pickerOpen = false; },
+      isOpen() { return pickerOpen; },
+      onMessage(name, handler) { registerMessage(pickerHandlers, name, handler); },
+      postMessage(name, data) { pickerMessages.push(receiveWebViewMessage(data)); },
+    },
     overlay: {
       loadFile() { overlayHandlers.clear(); },
       show() { nativeOverlayHidden = false; overlayVisibility.push('show'); nativeOverlayOperations.push({name: 'show'}); },
@@ -172,11 +190,14 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
       exec(...args) { return execHandler(...args); },
     },
     http: {
-      get(url) {
-        httpRequests.push({ method: 'GET', url });
+      get(url, options) {
+        const request = { method: 'GET', url };
+        if (options.params?.keyword) request.keyword = options.params.keyword;
+        httpRequests.push(request);
         return new Promise((resolve, reject) => pendingHttp.push({ resolve, reject }));
       },
-      post(url) {
+      post(url, options) {
+        matchBodies.push(options.data);
         httpRequests.push({ method: 'POST', url });
         return new Promise((resolve, reject) => pendingHttp.push({ resolve, reject }));
       },
@@ -233,6 +254,13 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
     logs,
     get preferenceSyncCount() { return preferenceSyncCount; },
     httpRequests,
+    matchBodies,
+    pickerMessages,
+    picker: iina.standaloneWindow,
+    readyPicker() { emit(pickerHandlers, 'picker-ready', {}); },
+    pickerAction(action, data) {
+      emit(pickerHandlers, 'picker-action', {id: pickerMessages.findLast(m => m.id)?.id, action, ...data});
+    },
     overlayMessages,
     overlayVisibility,
     overlayOpacities,
@@ -3532,6 +3560,10 @@ test('custom auto-match uses separate caches across server changes and restores 
   assert.deepEqual(h.httpRequests, [{method: 'POST', url: base + '/api/v2/match'}]);
   h.resolveNextHttp({data: {isMatched: true, matches: [{episodeId: 7}]}});
   await flushMicrotasks();
+  h.runTimers(0);
+  assert.equal(h.picker.isOpen(), true);
+  h.readyPicker();
+  h.pickerAction('choose', {index: 0});
   assert.equal(h.httpRequests[1].url, base + '/api/v2/comment/7');
   h.resolveNextHttp({data: {comments: [{p: '1,1,16777215,1', m: 'custom comment'}]}});
   await flushMicrotasks();
@@ -3630,7 +3662,7 @@ test('switching servers during hashing cannot send the video metadata to the new
 });
 
 const officialSource = {official: true, enabled: true};
-const seriesSource = {name: 'Series', url: 'http://localhost:9321/PrivateToken', enabled: true};
+const seriesSource = {name: 'Series', useHash: true, url: 'http://localhost:9321/PrivateToken', enabled: true};
 const movieSource = {name: 'Movies', url: 'http://127.0.0.1:9000/OtherToken', enabled: true};
 const officialApi = 'https://api.dandanplay.net/api/v2/';
 const seriesApi = seriesSource.url + '/api/v2/';
@@ -3779,11 +3811,15 @@ test('a lower-priority fresh cache is used only after higher-priority lookups mi
   assert.deepEqual(h.httpRequests.map(r => r.url), [seriesApi + 'match']);
   h.resolveNextHttp({data: {matches: []}});
   await flushMicrotasks();
+  assert.deepEqual(h.matchBodies.map(body => body.matchMode), ['hashAndFileName', 'fileNameOnly']);
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.equal(h.picker.isOpen(), false);
   assert.match(loadedComments(h.overlayMessages)[0], /cached/);
   h.preferences.set('dandanplaySources', [officialSource, seriesSource, movieSource]);
   h.setVideo(url);
   await flushMicrotasks();
-  assert.equal(h.httpRequests.length, 1);
+  assert.equal(h.httpRequests.length, 2);
   assert.equal(loadedComments(h.overlayMessages).length, 2);
 });
 
@@ -3838,7 +3874,7 @@ test('custom file badges follow the source through download, relabeling and cach
   const h = createHarness(true, true, {dandanplaySources: [seriesSource]});
   const url = 'file:///videos/C.mp4';
   const files = () => h.sidebarMessages.findLast(m => m.name === 'danmaku-file-list').data.jsonFiles;
-  h.setExec(command => Promise.resolve(command === '/bin/mkdir' ? {status: 0} : null));
+  h.setExec(() => Promise.resolve({status: 0, stdout: '0123456789abcdef0123456789abcdef 1243'}));
   h.readyOverlay();
   h.setVideo(url);
   await flushMicrotasks();
@@ -3916,4 +3952,396 @@ test('source visibility follows plugin settings and stale requests cannot resume
   assert.equal(h.sidebarMessages.length, oldCount);
   h.emitSidebar('dandanplay-search', {keyword: 'New', searchId: 2});
   assert.deepEqual(h.sidebarMessages.at(-1).data.pending, ['DanDanPlay']);
+});
+
+test('custom sources default to filename only, even for one confident server reply', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  let hashes = 0;
+  h.setExec(command => {
+    if (command === '/bin/bash') hashes++;
+    return Promise.resolve({status: 0});
+  });
+  const url = 'file:///videos/Show.S01E03.mkv';
+  h.readyOverlay();
+  h.setVideo(url);
+  await flushMicrotasks();
+  assert.equal(hashes, 0);
+  assert.deepEqual(h.matchBodies[0], {fileName: 'Show.S01E03', fileSize: 0,
+    fileHash: '0'.repeat(32), videoDuration: 0, matchMode: 'fileNameOnly'});
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.equal(h.picker.isOpen(), false, 'HTTP callbacks cannot open a native window inline');
+  h.runTimers(0);
+  assert.equal(h.picker.isOpen(), true);
+  assert.equal(h.httpRequests.length, 1);
+  assert.equal(h.pickerMessages.length, 0);
+  h.readyPicker();
+  const first = h.pickerMessages.at(-1);
+  assert.equal(first.fileName, 'Show.S01E03');
+  assert.equal(first.matches.length, 1);
+  h.pickerAction('retry', {fileName: '   '});
+  h.pickerAction('choose', {index: 3});
+  assert.equal(h.httpRequests.length, 1);
+  h.pickerAction('retry', {fileName: ' Wrong.S02E03 '});
+  h.pickerAction('retry', {fileName: 'Wrong.S02E03'});
+  assert.equal(h.httpRequests.length, 3);
+  assert.equal(h.pickerMessages.at(-1).busy, true);
+  assert.equal(h.matchBodies[1].fileName, 'Wrong.S02E03');
+  h.resolveNextHttp({data: {matches: []}});
+  h.resolveNextHttp({data: {animes: []}});
+  await flushMicrotasks();
+  h.runTimers(0);
+  assert.match(h.pickerMessages.at(-1).error, /No matching online/);
+  assert.equal(h.context.pluginState.dandanplayState.matches[0].episodeId, 9);
+  h.pickerAction('retry', {fileName: 'Correct.S02E03'});
+  h.rejectNextHttp(new Error('OtherToken'));
+  h.resolveNextHttp({data: {animes: []}});
+  await flushMicrotasks();
+  h.runTimers(0);
+  assert.match(h.pickerMessages.at(-1).error, /Movies/);
+  h.pickerAction('retry', {fileName: 'Correct.S02E03'});
+  h.resolveNextHttp({data: {isMatched: true, matches: [{episodeId: 22, animeTitle: 'Correct'}]}});
+  h.resolveNextHttp({data: {animes: []}});
+  await flushMicrotasks();
+  h.runTimers(0);
+  assert.equal(hashes, 0);
+  assert.equal(h.pickerMessages.at(-1).matches[0].episodeId, 22);
+  assert.doesNotMatch(JSON.stringify(h.pickerMessages), /OtherToken/);
+  h.pickerAction('choose', {index: 0, id: first.id});
+  assert.equal(h.httpRequests.length, 7);
+  h.pickerAction('choose', {index: 0, episodeId: 100});
+  h.runTimers(0);
+  assert.equal(h.picker.isOpen(), false);
+  assert.equal(h.httpRequests.at(-1).url, movieApi + 'comment/22');
+  h.resolveNextHttp(commentReply);
+  await flushMicrotasks();
+  assert.equal(h.context.pluginState.dandanplayState.matchType, 'filename');
+  assert.equal(JSON.parse(h.fileWrites[0].content).videoPath, url);
+  h.setVideo(url);
+  await flushMicrotasks();
+  assert.equal(h.httpRequests.length, 8);
+  assert.equal(h.picker.isOpen(), false);
+});
+
+test('a combined custom miss tries filename once, then aggregates and retries without leaking the hash', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [seriesSource, movieSource]});
+  h.setVideo('file:///videos/C.mp4');
+  await flushMicrotasks();
+  h.resolveNextHttp({data: {matches: []}});
+  await flushMicrotasks();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.equal(h.picker.isOpen(), false);
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.runTimers(0);
+  h.readyPicker();
+  assert.deepEqual(h.pickerMessages.at(-1).matches.map(m => m.sourceName), ['Series', 'Movies']);
+  h.pickerAction('retry', {fileName: 'New'});
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.equal(h.matchBodies[0].fileSize, 1243);
+  h.runTimers(0);
+  assert.equal(h.matchBodies.length, 5);
+  for (const body of h.matchBodies.slice(1)) {
+    assert.equal(body.matchMode, 'fileNameOnly');
+    assert.equal(body.fileSize, 0);
+    assert.equal(body.fileHash, '0'.repeat(32));
+  }
+  h.pickerAction('choose', {index: 1});
+  assert.equal(h.httpRequests.at(-1).url, movieApi + 'comment/9');
+});
+
+test('closing the picker during rematch keeps sidebar choices and restores local playback', async () => {
+  for (const action of ['native', 'skip', 'disable']) {
+    const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+    h.readyOverlay();
+    h.setVideo('file:///videos/A.mp4');
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.runTimers(0);
+    h.readyPicker();
+    h.pickerAction('retry', {fileName: 'Edited'});
+    assert.deepEqual(loadedComments(h.overlayMessages), []);
+    if (action === 'native') h.picker.close();
+    else if (action === 'skip') h.pickerAction('skip');
+    else h.emitSidebar('dandanplay-set-auto-network', {autoNetwork: false});
+    h.runTimers(0);
+    h.runTimers(500);
+    h.resolveNextHttp({data: {matches: [{episodeId: 20}]}});
+    await flushMicrotasks();
+    assert.equal(h.picker.isOpen(), false);
+    assert.equal(h.context.pluginState.dandanplayState.matches[0].episodeId, 9);
+    assert.match(loadedComments(h.overlayMessages)[0], /A comment/);
+    assert.equal(h.pendingTimers(500).length, 0);
+  }
+});
+
+test('retry replies and old picker actions expire on video, source and manual selection changes', async () => {
+  for (const change of ['video','source','selection','toggle']) {
+    const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+    h.setVideo('file:///videos/C.mp4');
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.runTimers(0);
+    h.readyPicker();
+    const id = h.pickerMessages.at(-1).id;
+    h.pickerAction('retry', {fileName: 'Wrong'});
+    if (change === 'video') h.setVideo('file:///videos/B.mp4');
+    if (change === 'source') h.preferences.set('dandanplaySources', [seriesSource]);
+    if (change === 'selection') h.emitSidebar('select-danmaku-file', {path: '/videos/A.xml'});
+    if (change === 'toggle') h.toggleDanmaku();
+    h.resolveNextHttp({data: {matches: [{episodeId: 19}]}});
+    h.resolveNextHttp({data: {animes: [{animeId: 32}]}});
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.equal(h.picker.isOpen(), false);
+    if (change === 'video') {
+      h.resolveNextHttp(exactMatch);
+      await flushMicrotasks();
+      h.runTimers(0);
+      assert.equal(h.pickerMessages.at(-1).fileName, 'B');
+    }
+    h.pickerAction('choose', {id, index: 0});
+    assert.equal(h.httpRequests.some(r => r.url.includes('/comment/')), false);
+    assert.doesNotMatch(JSON.stringify(h.pickerMessages), /"episodeId":19/);
+  }
+});
+
+test('manual filename matches stay in the sidebar and a no-match notice is source neutral', async () => {
+  const h = createHarness(true, false, {dandanplaySources: [movieSource]});
+  h.setVideo('file:///videos/C.mp4');
+  h.emitSidebar('dandanplay-trigger-match');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.equal(h.picker.isOpen(), false);
+  assert.equal(h.context.pluginState.dandanplayState.status, 'matched');
+  h.emitSidebar('dandanplay-trigger-match');
+  h.resolveNextHttp({data: {matches: []}});
+  await flushMicrotasks();
+  assert.equal(h.osdMessages.at(-1), 'No matching online danmaku found');
+  assert.equal(h.picker.isOpen(), false);
+});
+
+test('official hash misses and unavailable hashes both require filename confirmation', async () => {
+  for (const readable of [true, false]) {
+    const h = createHarness(true, true);
+    if (!readable) h.setExec(() => Promise.resolve(null));
+    h.setVideo('file:///videos/C.mp4');
+    await flushMicrotasks();
+    assert.equal(h.matchBodies[0].matchMode, readable ? 'hashAndFileName' : 'fileNameOnly');
+    h.resolveNextHttp({data: {...exactMatch.data, isMatched: !readable}});
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.equal(h.picker.isOpen(), true);
+    h.readyPicker();
+    assert.equal(h.pickerMessages.at(-1).matches[0].sourceName, 'DanDanPlay');
+    h.pickerAction('retry', {fileName: 'Show.S01E02'});
+    assert.equal(h.matchBodies[1].matchMode, 'fileNameOnly');
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.equal(h.httpRequests.length, 3);
+    assert.equal(h.picker.isOpen(), true);
+    h.pickerAction('skip');
+  }
+});
+
+test('automatic misses stay quiet on local fallback, and manual matches never open a picker', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  h.resolveNextHttp({data: {matches: []}});
+  await flushMicrotasks();
+  assert.equal(h.context.pluginState.dandanplayState.status, 'no-match');
+  assert.equal(h.picker.isOpen(), false);
+  assert.match(loadedComments(h.overlayMessages)[0], /A comment/);
+  assert.ok(!h.osdMessages.some(m => m.includes('No matching online')));
+  h.emitSidebar('dandanplay-trigger-match');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.equal(h.picker.isOpen(), false);
+  assert.equal(h.context.pluginState.dandanplayState.status, 'matched');
+});
+
+test('HTTP completion never touches the native picker, even for visibility or cancellation', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const calls = [];
+  for (const [name, method] of Object.entries(h.picker)) {
+    h.picker[name] = (...args) => { calls.push(name); return method(...args); };
+  }
+  h.setVideo('file:///videos/C.mp4');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.deepEqual(calls, []);
+  h.startVideo('file:///videos/D.mp4');
+  h.runTimers(0);
+  assert.deepEqual(calls, [], 'a queued open expires when the video changes');
+  h.finishVideo();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.deepEqual(calls, []);
+  h.runTimers(0);
+  assert.ok(calls.includes('open'));
+  h.readyPicker();
+  h.pickerAction('retry', {fileName: 'Correct'});
+  calls.length = 0;
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.deepEqual(calls, [], 'no synchronous isOpen() after a response');
+  h.runTimers(0);
+  assert.ok(calls.includes('postMessage'));
+  h.resolveNextHttp({data: {animes: []}});
+  await flushMicrotasks();
+  h.runTimers(0);
+  h.pickerAction('retry', {fileName: 'New'});
+  calls.length = 0;
+  h.preferences.set('dandanplaySources', [seriesSource]);
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.deepEqual(calls, [], 'a source change detected by the HTTP callback defers close too');
+  h.runTimers(0);
+  assert.ok(calls.includes('close'));
+  assert.equal(h.picker.isOpen(), false);
+});
+
+test('picker drag preserves size and negative display coordinates and ignores stale moves', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const frames = [];
+  h.picker.setFrame = (...args) => frames.push(args);
+  h.setVideo('file:///videos/C.mp4');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.runTimers(0);
+  h.readyPicker();
+  const position = {x: -800.25, y: -180};
+  h.pickerAction('move', position);
+  assert.deepEqual(frames, [[null, null, -800, -180]]);
+  h.pickerAction('move', {...position, x: Infinity});
+  h.pickerAction('move', {...position, id: -1});
+  h.pickerAction('skip');
+  h.pickerAction('move', position);
+  assert.equal(frames.length, 1);
+});
+
+test('picker uses IINA appearance on the main thread and updates only the theme while open', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  let appearance = 'dark', reads = 0;
+  h.context.iina.core.getTheme = () => { reads++; return {appearance}; };
+  h.setVideo('file:///videos/C.mp4');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.equal(reads, 0);
+  h.runTimers(0);
+  h.readyPicker();
+  assert.equal(h.pickerMessages[0].appearance, 'dark');
+  h.runTimers(500);
+  assert.equal(h.pickerMessages.length, 1);
+  appearance = 'light';
+  h.runTimers(500);
+  assert.deepEqual(h.pickerMessages.at(-1), {appearance: 'light'});
+  h.pickerAction('skip');
+  h.runTimers(0);
+  const before = reads;
+  h.runTimers(500);
+  assert.equal(reads, before);
+  assert.equal(h.picker.isOpen(), false);
+
+  delete h.context.iina.core.getTheme;
+  h.setVideo('file:///videos/D.mp4');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.runTimers(0);
+  assert.equal(h.pickerMessages.at(-1).appearance, 'system');
+});
+
+test('picker title search can select an episode before filename matching finishes', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/C.mp4');
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.runTimers(0);
+  h.readyPicker();
+  assert.equal(h.httpRequests.length, 1);
+  h.pickerAction('retry', {fileName: '  葬送的芙莉莲  '});
+  assert.equal(h.httpRequests[2].keyword, '葬送的芙莉莲');
+  assert.equal(h.matchBodies[1].fileName, '葬送的芙莉莲');
+  assert.equal(h.matchBodies[1].matchMode, 'fileNameOnly');
+  h.resolveHttp(1, {data: {animes: [{animeId: 12, animeTitle: '葬送的芙莉莲', url: 'OtherToken'}, {animeId: 0}]}});
+  await flushMicrotasks();
+  h.runTimers(0);
+  const partial = h.pickerMessages.at(-1);
+  assert.deepEqual(partial.pending, ['matches']);
+  assert.deepEqual(partial.animes, [{animeId: 12, animeTitle: '葬送的芙莉莲', sourceName: 'Movies'}]);
+  h.pickerAction('episodes', {index: 0});
+  h.pickerAction('episodes', {index: 0});
+  assert.equal(h.httpRequests.length, 4);
+  assert.equal(h.httpRequests[3].url, movieApi + 'bangumi/12');
+  h.resolveHttp(1, {data: {bangumi: {episodes: [{episodeId: -1}, {episodeId: 88, episodeTitle: '第八集', url: 'OtherToken'}]}}});
+  await flushMicrotasks();
+  assert.equal(h.pickerMessages.at(-1), partial, 'native window updates are deferred');
+  h.runTimers(0);
+  assert.deepEqual(h.pickerMessages.at(-1).episodes, [{episodeId: 88, episodeTitle: '第八集'}]);
+  h.pickerAction('choose', {index: 0, episodeIndex: 2});
+  assert.equal(h.httpRequests.length, 4);
+  h.pickerAction('choose', {index: 0, episodeIndex: 0, sourceId: 'wrong', episodeId: 3});
+  assert.equal(h.httpRequests.at(-1).url, movieApi + 'comment/88');
+  h.resolveNextHttp(exactMatch);
+  h.resolveNextHttp(commentReply);
+  await flushMicrotasks();
+  h.runTimers(0);
+  assert.equal(h.picker.isOpen(), false);
+  assert.equal(h.context.pluginState.dandanplayState.episodeId, 88);
+  assert.equal(h.context.pluginState.dandanplayState.matchType, 'search');
+  assert.match(loadedComments(h.overlayMessages).at(-1), /working source/);
+  assert.doesNotMatch(JSON.stringify(h.pickerMessages), /OtherToken/);
+});
+
+test('picker orders duplicate show IDs by source, retries episode errors and rejects stale replies', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource, {...seriesSource, useHash: false}]});
+  const finish = async () => { await flushMicrotasks(); h.runTimers(0); };
+  h.setVideo('file:///videos/C.mp4');
+  h.resolveNextHttp(exactMatch);
+  await finish();
+  h.resolveNextHttp(exactMatch);
+  await finish();
+  h.readyPicker();
+  h.pickerAction('retry', {fileName: '旧片名'});
+  const old = h.pickerMessages.at(-1).id;
+  const hits = {data: {animes: [{animeId: 6, animeTitle: '同名'}]}};
+  h.resolveHttp(3, hits);
+  h.resolveHttp(2, hits);
+  await finish();
+  assert.deepEqual(h.pickerMessages.at(-1).animes.map(a => a.sourceName), ['Movies', 'Series']);
+  h.pickerAction('episodes', {index: 1});
+  assert.equal(h.httpRequests.at(-1).url, seriesApi + 'bangumi/6');
+  h.pickerAction('retry', {fileName: '新片名'});
+  const latest = h.pickerMessages.at(-1);
+  h.resolveNextHttp(exactMatch);
+  h.resolveNextHttp(exactMatch);
+  h.resolveNextHttp({data: {bangumi: {episodes: [{episodeId: 95}]}}});
+  await finish();
+  assert.equal(h.pickerMessages.at(-1), latest);
+  h.resolveNextHttp({statusCode: 503});
+  h.resolveNextHttp({data: {matches: []}});
+  h.resolveNextHttp(hits);
+  h.resolveNextHttp({statusCode: 500});
+  await finish();
+  assert.equal(h.pickerMessages.at(-1).error, '');
+  assert.equal(h.pickerMessages.at(-1).animes.length, 1);
+  h.pickerAction('episodes', {index: 0, id: old});
+  const before = h.httpRequests.length;
+  h.pickerAction('episodes', {index: 0});
+  assert.equal(h.httpRequests.at(-1).url, movieApi + 'bangumi/6');
+  h.resolveNextHttp({statusCode: 503});
+  await finish();
+  assert.match(h.pickerMessages.at(-1).error, /503/);
+  h.pickerAction('episodes', {index: 0});
+  h.resolveNextHttp({data: {bangumi: {episodes: [{episodeId: 88}]}}});
+  await finish();
+  assert.equal(h.httpRequests.length, before + 2);
+  assert.equal(h.pickerMessages.at(-1).episodes[0].episodeId, 88);
 });

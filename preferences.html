@@ -13,7 +13,8 @@
     button, input { font: inherit; margin: 0; }
     button { min-width: 24px; }
     input:not([type=checkbox]) { padding: 2px 4px; }
-    input[type=url] { margin: 5px 0 0 20px; width: calc(100% - 20px); }
+    input[type=url] { box-sizing: border-box; margin: 5px 0 0 20px; width: calc(100% - 20px); }
+    .hash { margin: 6px 0 0 20px; width: fit-content; }
     input[aria-invalid=true] { outline: 1px solid #d86228; }
     p.small { margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
     .order { font-variant-numeric: tabular-nums; }
@@ -34,6 +35,7 @@
           priority: 'Matching tries checked sources from top to bottom. Search includes all checked sources.',
           official: 'DanDanPlay (official)', custom: 'Custom', enable: 'Enable', up: 'Move up', down: 'Move down',
           remove: 'Remove', url: 'Server URL', invalid: 'Enter a valid HTTP or HTTPS URL.',
+          hash: 'Enable hash matching (requires server support)',
           example: 'Enter a DanDanPlay v2 URL with its token path if needed. /api/v2 is optional. Changes apply to the next search or match.',
           access: '127.0.0.1 and localhost are allowed. For other servers, add the hostname to allowedDomains in Info.json and restart IINA.'
         },
@@ -42,6 +44,7 @@
           priority: '按从上到下的顺序匹配，手动搜索会查询所有已勾选的源。',
           official: '弹弹play 官方', custom: '自定义源', enable: '启用', up: '上移', down: '下移',
           remove: '删除', url: '服务器地址', invalid: '请填写有效的 HTTP 或 HTTPS 地址。',
+          hash: '启用 Hash 匹配（需服务端支持）',
           example: '填写兼容弹弹play v2 的地址，可包含 Token 路径，末尾的 /api/v2 可省略。下次搜索或匹配时生效。',
           access: '已允许访问 127.0.0.1 和 localhost。其他主机名需添加到 Info.json 的 allowedDomains 中，然后重启 IINA。'
         },
@@ -50,6 +53,7 @@
           priority: 'チェックした取得先を上から順に照合します。手動検索ではチェックしたすべての取得先を検索します。',
           official: 'DanDanPlay 公式', custom: 'カスタム', enable: '有効にする', up: '上へ', down: '下へ',
           remove: '削除', url: 'サーバーの URL', invalid: '有効な HTTP または HTTPS の URL を入力してください。',
+          hash: 'ハッシュ照合を有効にする（対応サーバーのみ）',
           example: 'DanDanPlay v2 互換の URL に必要なトークンを含めてください。末尾の /api/v2 は省略できます。次の検索または照合から有効です。',
           access: '127.0.0.1 と localhost は許可されています。ほかのホスト名は Info.json の allowedDomains に追加し、IINA を再起動してください。'
         }
@@ -120,7 +124,14 @@
             };
             validate();
             url.oninput = () => { row.url = url.value.trim(); validate(); save(); };
-            container.append(url);
+            const label = document.createElement('label');
+            label.className = 'line hash small';
+            const hash = document.createElement('input');
+            hash.type = 'checkbox';
+            hash.checked = row.useHash === true;
+            hash.onchange = () => { row.useHash = hash.checked; save(); };
+            label.append(hash, labels.hash);
+            container.append(url, label);
           }
           line.append(name);
           function button(action, symbol, disabled, handler) {
@@ -151,7 +162,7 @@
       }
 
       add.onclick = () => {
-        rows.push({enabled: true, name: '', url: ''});
+        rows.push({enabled: true, useHash: false, name: '', url: ''});
         save();
         render(rows.length - 1);
         list.lastElementChild.querySelector('input[type=url]').focus();

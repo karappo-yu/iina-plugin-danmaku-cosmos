@@ -71,7 +71,7 @@ test('IINA plugin preferences own the source controls and only add loopback host
   assert.equal(preferenceDefaults.dandanplaySource, 'official');
   assert.equal(preferenceDefaults.dandanplayCustomBaseUrl, '');
   const defaults = new Map(Object.entries(preferenceDefaults));
-  assert.deepEqual(sources.enabled(defaults, 'Custom'), [{baseUrl: null, name: 'DanDanPlay'}]);
+  assert.deepEqual(sources.enabled(defaults, 'Custom'), [{baseUrl: null, name: 'DanDanPlay', useHash: true}]);
   assert.match(html, /src="ddp-sources.js"/);
   assert.match(html, /dandanplaySources/);
   assert.match(html, /type = 'checkbox'/);
@@ -129,16 +129,16 @@ test('invalid custom URLs do not contact any host or read an official cache', as
 test('source rows migrate the preview selection, preserve disabled entries and deduplicate active URLs', () => {
   const url = 'http://localhost:9321/token';
   assert.deepEqual(sources.rows({}, 'custom', url), [
-    {official: true, enabled: false}, {enabled: true, name: '', url}
+    {official: true, enabled: false}, {enabled: true, name: '', url, useHash: false}
   ]);
   assert.deepEqual(sources.rows({}, 'official', url), [
-    {official: true, enabled: true}, {enabled: false, name: '', url}
+    {official: true, enabled: true}, {enabled: false, name: '', url, useHash: false}
   ]);
   const saved = [{enabled: false, name: 'Skip', url}, {enabled: true, name: 'First', url: url + '/api/v2/'},
     {enabled: true, name: 'Duplicate', url}, {official: true, enabled: true}];
   const prefs = new Map([['dandanplaySources', saved]]);
   assert.deepEqual(sources.enabled(prefs, 'Custom'), [
-    {baseUrl: url, name: 'First'}, {baseUrl: null, name: 'DanDanPlay'}
+    {baseUrl: url, name: 'First', useHash: false}, {baseUrl: null, name: 'DanDanPlay', useHash: true}
   ]);
   prefs.set('dandanplaySources', []);
   assert.deepEqual(sources.enabled(prefs, 'Custom'), []);

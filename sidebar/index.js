@@ -246,8 +246,10 @@ var i18n = {
     loading_episodes: "Loading episodes...",
     episodes_count: "{n} episodes",
     match_type_hash: "(hash)",
+    match_type_server: "(server match)",
+    match_type_search: "(search result)",
     match_type_filename: "(filename match)",
-    match_type_filename_title: "Hash match failed; showing filename-related matches",
+    match_type_filename_title: "Matched by filename",
     tab_filter: "Filter",
     filter_title: "Danmaku List",
     filter_back_live: "Back to Live",
@@ -315,8 +317,10 @@ var i18n = {
     loading_episodes: "\u8a71\u6570\u3092\u8aad\u307f\u8fbc\u307f\u4e2d...",
     episodes_count: "{n}\u8a71",
     match_type_hash: "\uff08hash\uff09",
+    match_type_server: "（サーバー照合）",
+    match_type_search: "（検索結果）",
     match_type_filename: "\uff08\u30d5\u30a1\u30a4\u30eb\u540d\u4e00\u81f4\uff09",
-    match_type_filename_title: "hash \u30de\u30c3\u30c1\u5931\u6557\u3001\u30d5\u30a1\u30a4\u30eb\u540d\u95a2\u9023\u30ea\u30b9\u30c8\u3092\u8868\u793a",
+    match_type_filename_title: "ファイル名から検索した候補",
     tab_filter: "\u30d5\u30a3\u30eb\u30bf\u30fc",
     filter_title: "\u30b3\u30e1\u30f3\u30c8\u4e00\u89a7",
     filter_back_live: "\u6700\u65b0\u3078",
@@ -384,8 +388,10 @@ var i18n = {
     loading_episodes: "\u6b63\u5728\u52a0\u8f7d\u96c6\u6570...",
     episodes_count: "{n} \u96c6",
     match_type_hash: "\uff08hash\uff09",
+    match_type_server: "（服务端匹配）",
+    match_type_search: "（搜索结果）",
     match_type_filename: "\uff08\u6587\u4ef6\u540d\u5173\u8054\uff09",
-    match_type_filename_title: "hash \u672a\u5339\u914d\u5230\u7f51\u7edc\u5f39\u5e55\uff0c\u663e\u793a\u6587\u4ef6\u540d\u5173\u8054\u5217\u8868",
+    match_type_filename_title: "根据文件名找到的候选剧集",
     tab_filter: "\u8fc7\u6ee4",
     filter_title: "\u5f39\u5e55\u5217\u8868",
     filter_back_live: "\u56de\u5230\u5b9e\u65f6",
@@ -1205,6 +1211,7 @@ function ddpUpdateUI() {
       matchProgress.textContent = action + (ddpState.sourceName ? ' ' + ddpState.sourceName : '');
     }
     if (ddpError) {
+      ddpError.classList.toggle('no-match', ddpState.status === 'no-match');
       ddpError.style.display = (ddpState.status === 'error' || ddpState.status === 'no-match') ? '' : 'none';
       if (ddpState.error && (ddpState.status === 'error' || ddpState.status === 'no-match')) {
         ddpError.textContent = ddpState.error;
@@ -1231,7 +1238,7 @@ function ddpUpdateUI() {
             if (isSelected && ddpState.matchType) {
               var typeLabel = document.createElement('span');
               typeLabel.className = 'dandanplay-match-type-label';
-              typeLabel.textContent = ddpState.matchType === 'hash' ? t('match_type_hash') : t('match_type_filename');
+              typeLabel.textContent = t('match_type_' + ddpState.matchType);
               if (ddpState.matchType === 'filename') {
                 typeLabel.title = t('match_type_filename_title');
               }

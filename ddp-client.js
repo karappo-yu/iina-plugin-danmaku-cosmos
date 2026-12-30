@@ -157,9 +157,10 @@ function createDdpClient(deps) {
     }
   }
 
-  function prepareMatch(fileName, info) {
+  function prepareMatch(fileName, info, edited = false) {
     return {
-      fileName: fileName.replace(/\.[^.]+$/, ''),
+      // Edited names are already search terms. Preserve dotted suffixes like .S02E03.
+      fileName: edited ? fileName : fileName.replace(/\.[^.]+$/, ''),
       fileHash: info ? info.hash : '00000000000000000000000000000000',
       fileSize: info ? info.fileSize : 0,
       videoDuration: 0,

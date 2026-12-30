@@ -17,7 +17,7 @@ const DdpSources = (() => {
         if (!hasOfficial) result.push({official: true, enabled});
         hasOfficial = true;
       } else {
-        result.push({enabled, name: typeof row.name === 'string' ? row.name : '',
+        result.push({enabled, useHash: row.useHash === true, name: typeof row.name === 'string' ? row.name : '',
           url: typeof row.url === 'string' ? row.url : ''});
       }
     }
@@ -62,7 +62,7 @@ const DdpSources = (() => {
       if (seen.has(baseUrl)) continue;
       seen.add(baseUrl);
       const name = row.official ? 'DanDanPlay' : row.name.trim() || customLabel + ' ' + number;
-      sources.push({baseUrl, name});
+      sources.push({baseUrl, name, useHash: row.official === true || row.useHash});
     }
     // A blank row while editing must not interfere with other lookups.
     return sources.length > 1 ? sources.filter(source => source.baseUrl !== '') : sources;
