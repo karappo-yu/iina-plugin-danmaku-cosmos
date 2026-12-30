@@ -4,59 +4,169 @@
   <meta charset="utf-8">
   <title>Danmaku Cosmos</title>
   <style>
-    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-    legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
-    label { display: block; line-height: 24px; }
-    input[type="radio"] { margin: 0 5px 0 0; vertical-align: middle; }
-    .server { margin: 4px 0 0 20px; }
-    #url { width: 100%; font: inherit; padding: 3px 5px; }
-    .server p { margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
-    fieldset:has(#official:checked) #url:not(:focus) { opacity: 0.7; }
-    fieldset:has(#custom:checked) #url:invalid { outline: 1px solid #d86228; }
+    header, .line { display: flex; align-items: center; gap: 6px; }
+    header { justify-content: space-between; }
+    #sources { height: 186px; overflow-y: auto; margin: 8px 0; border: 1px solid #8885; border-radius: 6px; }
+    .source { padding: 7px 8px; }
+    .source + .source { border-top: 1px solid #8884; }
+    .name { min-width: 0; flex: 1; }
+    button, input { font: inherit; margin: 0; }
+    button { min-width: 24px; }
+    input:not([type=checkbox]) { padding: 2px 4px; }
+    input[type=url] { margin: 5px 0 0 20px; width: calc(100% - 20px); }
+    input[aria-invalid=true] { outline: 1px solid #d86228; }
+    p.small { margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+    .order { font-variant-numeric: tabular-nums; }
   </style>
+  <script src="ddp-sources.js"></script>
 </head>
 <body>
-  <fieldset>
-    <legend id="heading">Online danmaku source</legend>
-    <label><input id="official" type="radio" name="dandanplaySource" value="official" data-pref-key><span id="defaultLabel">DanDanPlay (default)</span></label>
-    <label><input id="custom" type="radio" name="dandanplaySource" value="custom" data-pref-key><span id="customLabel">Custom server (DanDanPlay v2)</span></label>
-    <div class="server">
-      <input id="url" type="url" data-pref-key="dandanplayCustomBaseUrl" required
-        aria-labelledby="customLabel" aria-describedby="example access" placeholder="http://127.0.0.1:9321/mytoken"
-        autocomplete="off" spellcheck="false" pattern="https?://[^?#\s]+">
-      <p id="example" class="small">Include the token path if needed. The plugin adds /api/v2. Changes apply to the next search or match.</p>
-      <p id="access" class="small secondary">Local servers on 127.0.0.1 and localhost are allowed. For other servers, add the hostname to allowedDomains in Info.json and restart IINA.</p>
-    </div>
-  </fieldset>
+  <header><strong id="heading"></strong><button id="add" disabled></button></header>
+  <p class="small" id="priority"></p>
+  <div id="sources" role="group" aria-labelledby="heading"></div>
+  <p class="small" id="example"></p>
+  <p class="small secondary" id="access"></p>
   <script>
-    const language = navigator.language.split('-')[0];
-    const labels = {
-      zh: {
-        heading: '网络弹幕源',
-        defaultLabel: '弹弹play 官方（默认）',
-        customLabel: '自定义服务器（兼容弹弹play v2）',
-        example: '地址可包含 Token 路径，插件会自动添加 /api/v2。下次搜索或匹配时生效。',
-        access: '已允许访问 127.0.0.1 和 localhost。使用其他服务器时，请将主机名添加到 Info.json 的 allowedDomains 中，然后重启 IINA。'
-      },
-      ja: {
-        heading: 'オンラインコメントの取得先',
-        defaultLabel: 'DanDanPlay 公式（既定）',
-        customLabel: 'カスタムサーバー（DanDanPlay v2 互換）',
-        example: '必要に応じて URL にトークンを含めてください。/api/v2 は自動で追加されます。次回の検索またはマッチングから有効です。',
-        access: '127.0.0.1 と localhost は許可されています。その他のホスト名は Info.json の allowedDomains に追加し、IINA を再起動してください。'
+    (() => {
+      const translations = {
+        en: {
+          heading: 'Online danmaku sources', add: 'Add server',
+          priority: 'Matching tries checked sources from top to bottom. Search includes all checked sources.',
+          official: 'DanDanPlay (official)', custom: 'Custom', enable: 'Enable', up: 'Move up', down: 'Move down',
+          remove: 'Remove', url: 'Server URL', invalid: 'Enter a valid HTTP or HTTPS URL.',
+          example: 'Enter a DanDanPlay v2 URL with its token path if needed. /api/v2 is optional. Changes apply to the next search or match.',
+          access: '127.0.0.1 and localhost are allowed. For other servers, add the hostname to allowedDomains in Info.json and restart IINA.'
+        },
+        zh: {
+          heading: '网络弹幕源', add: '添加自定义源',
+          priority: '按从上到下的顺序匹配，手动搜索会查询所有已勾选的源。',
+          official: '弹弹play 官方', custom: '自定义源', enable: '启用', up: '上移', down: '下移',
+          remove: '删除', url: '服务器地址', invalid: '请填写有效的 HTTP 或 HTTPS 地址。',
+          example: '填写兼容弹弹play v2 的地址，可包含 Token 路径，末尾的 /api/v2 可省略。下次搜索或匹配时生效。',
+          access: '已允许访问 127.0.0.1 和 localhost。其他主机名需添加到 Info.json 的 allowedDomains 中，然后重启 IINA。'
+        },
+        ja: {
+          heading: 'オンラインコメントの取得先', add: '取得先を追加',
+          priority: 'チェックした取得先を上から順に照合します。手動検索ではチェックしたすべての取得先を検索します。',
+          official: 'DanDanPlay 公式', custom: 'カスタム', enable: '有効にする', up: '上へ', down: '下へ',
+          remove: '削除', url: 'サーバーの URL', invalid: '有効な HTTP または HTTPS の URL を入力してください。',
+          example: 'DanDanPlay v2 互換の URL に必要なトークンを含めてください。末尾の /api/v2 は省略できます。次の検索または照合から有効です。',
+          access: '127.0.0.1 と localhost は許可されています。ほかのホスト名は Info.json の allowedDomains に追加し、IINA を再起動してください。'
+        }
+      };
+      const lang = navigator.language.split('-')[0];
+      const labels = translations[lang] || translations.en;
+      if (translations[lang]) document.documentElement.lang = lang;
+      for (const id of ['heading', 'add', 'priority', 'example', 'access']) {
+        document.getElementById(id).textContent = labels[id];
       }
-    }[language];
-    if (labels) {
-      document.documentElement.lang = language;
-      for (const id of Object.keys(labels)) document.getElementById(id).textContent = labels[id];
-    }
 
-    // IINA injects the saved string into JavaScript on the next page load.
-    // Encode quotes and backslashes before its data-pref-key change handler runs.
-    const address = document.getElementById('url');
-    address.addEventListener('change', () => {
-      address.value = address.value.trim().replace(/["\\]/g, encodeURIComponent);
-    });
+      const list = document.getElementById('sources');
+      const add = document.getElementById('add');
+      const prefs = window.iina.preferences;
+      const key = 'dandanplaySources';
+      let rows;
+      let migrating = false;
+      function save() {
+        // Send an array so IINA serializes names and token paths as JSON.
+        prefs.set(key, rows);
+        if (migrating) {
+          // Do not leave a second copy of a deleted token in the preview keys.
+          prefs.set('dandanplayCustomBaseUrl', '');
+          prefs.set('dandanplaySource', 'official');
+          migrating = false;
+        }
+      }
+      function render(focusIndex) {
+        list.textContent = '';
+        let number = 0;
+        rows.forEach((row, index) => {
+          const container = document.createElement('div');
+          container.className = 'source';
+          const line = document.createElement('div');
+          line.className = 'line';
+          container.append(line);
+          list.append(container);
+          const order = document.createElement('span');
+          order.className = 'order small secondary';
+          order.textContent = index + 1;
+          const enabled = document.createElement('input');
+          enabled.type = 'checkbox';
+          enabled.checked = row.enabled;
+          enabled.setAttribute('aria-label', labels.enable + ' ' + (index + 1));
+          enabled.onchange = () => { row.enabled = enabled.checked; save(); };
+          line.append(enabled, order);
+          const name = document.createElement(row.official ? 'span' : 'input');
+          name.className = 'name';
+          if (row.official) {
+            name.textContent = labels.official;
+          } else {
+            name.placeholder = labels.custom + ' ' + (++number);
+            name.setAttribute('aria-label', name.placeholder);
+            name.value = row.name;
+            name.oninput = () => { row.name = name.value; save(); };
+            const url = document.createElement('input');
+            url.type = 'url';
+            url.placeholder = 'http://127.0.0.1:9321/mytoken';
+            url.setAttribute('aria-label', labels.url + ' ' + number);
+            url.autocomplete = 'off';
+            url.spellcheck = false;
+            url.value = row.url;
+            const validate = () => {
+              const valid = !!DdpSources.normalizeUrl(url.value);
+              url.setCustomValidity(valid ? '' : labels.invalid);
+              url.setAttribute('aria-invalid', String(!valid));
+              url.title = valid ? labels.url : labels.invalid;
+            };
+            validate();
+            url.oninput = () => { row.url = url.value.trim(); validate(); save(); };
+            container.append(url);
+          }
+          line.append(name);
+          function button(action, symbol, disabled, handler) {
+            const control = document.createElement('button');
+            control.className = action;
+            control.textContent = symbol;
+            control.title = labels[action];
+            control.setAttribute('aria-label', labels[action] + ' ' + (index + 1));
+            control.disabled = disabled;
+            control.onclick = handler;
+            line.append(control);
+          }
+          function move(to) {
+            rows.splice(index, 1);
+            rows.splice(to, 0, row);
+            save();
+            render(to);
+          }
+          button('up', '↑', index === 0, () => move(index - 1));
+          button('down', '↓', index === rows.length - 1, () => move(index + 1));
+          if (!row.official) button('remove', '−', false, () => {
+            rows.splice(index, 1);
+            save();
+            render(Math.min(index, rows.length - 1));
+          });
+        });
+        if (focusIndex !== undefined) list.children[focusIndex].scrollIntoView({block: 'nearest'});
+      }
+
+      add.onclick = () => {
+        rows.push({enabled: true, name: '', url: ''});
+        save();
+        render(rows.length - 1);
+        list.lastElementChild.querySelector('input[type=url]').focus();
+      };
+      function init(saved, type, url) {
+        migrating = !!url || type === 'custom';
+        rows = DdpSources.rows(saved, type, url);
+        render();
+        add.disabled = false;
+      }
+      prefs.get(key, saved => {
+        if (Array.isArray(saved)) return init(saved);
+        prefs.get('dandanplaySource', type => prefs.get('dandanplayCustomBaseUrl', url => init(saved, type, url)));
+      });
+    })();
   </script>
 </body>
 </html>

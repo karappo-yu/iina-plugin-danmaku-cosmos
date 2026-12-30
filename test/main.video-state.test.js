@@ -3628,3 +3628,207 @@ test('switching servers during hashing cannot send the video metadata to the new
   assert.equal(h.httpRequests.length, 0);
   assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
 });
+
+const officialSource = {official: true, enabled: true};
+const seriesSource = {name: 'Series', url: 'http://localhost:9321/PrivateToken', enabled: true};
+const movieSource = {name: 'Movies', url: 'http://127.0.0.1:9000/OtherToken', enabled: true};
+const officialApi = 'https://api.dandanplay.net/api/v2/';
+const seriesApi = seriesSource.url + '/api/v2/';
+const movieApi = movieSource.url + '/api/v2/';
+const exactMatch = {data: {isMatched: true, matches: [{episodeId: 9, animeTitle: 'Show', episodeTitle: 'Nine'}]}};
+const commentReply = {data: {comments: [{p: '1,1,16777215,u', m: 'working source'}]}};
+
+test('multi-source auto-match hashes once, skips disabled servers and stops at the first usable match', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [
+    officialSource, {...movieSource, enabled: false}, seriesSource, {enabled: true, url: 'http://localhost:8888'}
+  ]});
+  let hashes = 0;
+  h.setExec(command => {
+    if (command === '/bin/bash') hashes++;
+    return Promise.resolve({status: 0, stdout: '0123456789abcdef0123456789abcdef 1243'});
+  });
+  h.readyOverlay();
+  h.setVideo('file:///videos/C.mp4');
+  await flushMicrotasks();
+  assert.deepEqual(h.httpRequests.map(r => r.url), [officialApi + 'match']);
+  h.resolveNextHttp({data: {matches: []}});
+  await flushMicrotasks();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.resolveNextHttp(commentReply);
+  await flushMicrotasks();
+  assert.equal(hashes, 1);
+  assert.deepEqual(h.httpRequests.map(r => r.url), [officialApi + 'match', seriesApi + 'match', seriesApi + 'comment/9']);
+  assert.match(loadedComments(h.overlayMessages).at(-1), /working source/);
+  assert.equal(h.fileWrites[0].filePath, ddpCacheFile('file:///videos/C.mp4', seriesSource.url));
+  assert.doesNotMatch(JSON.stringify([h.fileWrites, h.sidebarMessages, h.logs]), /PrivateToken|OtherToken/);
+});
+
+test('failed and empty sources yield to lower priority before local fallback', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [movieSource, officialSource, seriesSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  await flushMicrotasks();
+  h.rejectNextHttp(new Error('offline PrivateToken'));
+  await flushMicrotasks();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.resolveNextHttp({data: {comments: []}});
+  await flushMicrotasks();
+  assert.deepEqual(h.httpRequests.map(r => r.url), [movieApi + 'match', officialApi + 'match',
+    officialApi + 'comment/9', seriesApi + 'match']);
+  assert.deepEqual(loadedComments(h.overlayMessages), []);
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.resolveNextHttp(commentReply);
+  await flushMicrotasks();
+  assert.equal(loadedComments(h.overlayMessages).length, 1);
+  assert.match(loadedComments(h.overlayMessages)[0], /working source/);
+  assert.doesNotMatch(JSON.stringify([h.sidebarMessages, h.logs, h.osdMessages]), /PrivateToken/);
+});
+
+test('an unresponsive source cannot block matching or override later results', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [seriesSource, officialSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/C.mp4');
+  await flushMicrotasks();
+  h.runTimers(15000);
+  await flushMicrotasks();
+  assert.equal(h.httpRequests[1].url, officialApi + 'match');
+  h.resolveHttp(1, exactMatch);
+  await flushMicrotasks();
+  h.resolveHttp(1, commentReply);
+  await flushMicrotasks();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  assert.deepEqual(h.httpRequests.map(r => r.url), [seriesApi + 'match', officialApi + 'match', officialApi + 'comment/9']);
+  assert.deepEqual(Array.from(h.context.pluginState.danmakuFileList.selectedPaths), ['dandanplay://9']);
+  assert.equal(h.pendingTimers(15000).length, 0);
+});
+
+test('a filename candidate does not block an exact match and retains the original source on manual selection', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [seriesSource, officialSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/C.mp4');
+  await flushMicrotasks();
+  h.resolveNextHttp({data: {...exactMatch.data, isMatched: false}});
+  await flushMicrotasks();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.resolveNextHttp(commentReply);
+  await flushMicrotasks();
+  const status = h.sidebarMessages.findLast(m => m.name === 'dandanplay-status').data;
+  assert.deepEqual(status.matches.map(m => m.sourceName), ['Series', 'DanDanPlay']);
+  assert.equal(status.sourceId, status.matches[1].sourceId);
+  assert.notEqual(status.sourceId, status.matches[0].sourceId);
+  h.emitSidebar('dandanplay-select-match', {match: status.matches[0]});
+  assert.equal(h.httpRequests.at(-1).url, seriesApi + 'comment/9');
+  h.resolveNextHttp(commentReply);
+  await flushMicrotasks();
+  const paths = Array.from(h.context.pluginState.danmakuFileList.jsonFiles, f => f.path);
+  assert.equal(new Set(paths).size, 2);
+});
+
+test('manual search orders successful sources despite reversed replies and routes identical IDs to the chosen server', async () => {
+  const h = createHarness(true, false, {dandanplaySources: [seriesSource, officialSource, movieSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/C.mp4');
+  h.emitSidebar('dandanplay-search', {keyword: 'Show', searchId: 1});
+  assert.deepEqual(h.httpRequests.map(r => r.url), [seriesApi, officialApi, movieApi].map(api => api + 'search/anime'));
+  const results = {data: {animes: [{animeId: 2, animeTitle: 'Show', imageUrl: 'PrivateToken'}]}};
+  h.resolveHttp(2, results);
+  h.resolveHttp(1, {statusCode: 502});
+  h.resolveNextHttp(results);
+  await flushMicrotasks();
+  const {animes, error} = h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data;
+  assert.equal(error, null);
+  assert.deepEqual(animes.map(a => a.sourceName), ['Series', 'Movies']);
+  for (const index of [1, 0]) {
+    const {sourceId, animeId} = animes[index];
+    const api = index ? movieApi : seriesApi;
+    h.emitSidebar('dandanplay-get-bangumi', {sourceId, searchId: 1, bangumiId: animeId});
+    assert.equal(h.httpRequests.at(-1).url, api + 'bangumi/2');
+    h.resolveNextHttp({data: {bangumi: {episodes: [{episodeId: 9, url: 'OtherToken'}]}}});
+    await flushMicrotasks();
+    const reply = h.sidebarMessages.findLast(m => m.name === 'dandanplay-bangumi-result').data;
+    assert.equal(reply.sourceId, sourceId);
+    h.emitSidebar('dandanplay-select-episode', {sourceId: reply.sourceId, episodeId: reply.episodes[0].episodeId});
+    assert.equal(h.httpRequests.at(-1).url, api + 'comment/9');
+    h.resolveNextHttp(commentReply);
+    await flushMicrotasks();
+  }
+  assert.doesNotMatch(JSON.stringify(h.sidebarMessages), /PrivateToken|OtherToken/);
+  h.preferences.set('dandanplaySources', [movieSource, seriesSource]);
+  h.emitEvent('iina.window-main.changed', true);
+  const before = h.httpRequests.length;
+  h.emitSidebar('dandanplay-get-bangumi', {sourceId: animes[0].sourceId, bangumiId: 2});
+  h.emitSidebar('dandanplay-select-episode', {sourceId: animes[1].sourceId, episodeId: 9});
+  h.emitSidebar('dandanplay-select-episode', {episodeId: 9});
+  assert.equal(h.httpRequests.length, before);
+});
+
+test('a lower-priority fresh cache is used only after higher-priority lookups miss', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [seriesSource, officialSource, movieSource]});
+  const url = 'file:///videos/C.mp4';
+  h.setFile(ddpCacheFile(url), JSON.stringify({episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'cached'}]}));
+  h.readyOverlay();
+  h.setVideo(url);
+  await flushMicrotasks();
+  assert.deepEqual(loadedComments(h.overlayMessages), []);
+  assert.deepEqual(h.httpRequests.map(r => r.url), [seriesApi + 'match']);
+  h.resolveNextHttp({data: {matches: []}});
+  await flushMicrotasks();
+  assert.match(loadedComments(h.overlayMessages)[0], /cached/);
+  h.preferences.set('dandanplaySources', [officialSource, seriesSource, movieSource]);
+  h.setVideo(url);
+  await flushMicrotasks();
+  assert.equal(h.httpRequests.length, 1);
+  assert.equal(loadedComments(h.overlayMessages).length, 2);
+});
+
+test('disabling all sources suppresses hashing, cache reads and HTTP while local playback continues', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [
+    {...officialSource, enabled: false}, {...seriesSource, enabled: false}
+  ]});
+  let hashes = 0;
+  h.setExec(() => { hashes++; return Promise.resolve(null); });
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  h.emitSidebar('dandanplay-trigger-match');
+  h.emitSidebar('dandanplay-search', {keyword: 'Show', searchId: 1});
+  h.emitSidebar('dandanplay-select-episode', {episodeId: 9});
+  await flushMicrotasks();
+  assert.match(h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data.error, /Enable a source/);
+  assert.equal(hashes, 0);
+  assert.deepEqual(h.httpRequests, []);
+  assert.deepEqual(h.fileReads, ['/videos/A.xml']);
+  assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
+});
+
+test('reordering while downloading invalidates the whole chain without further fallback', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [seriesSource, officialSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/C.mp4');
+  await flushMicrotasks();
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.preferences.set('dandanplaySources', [officialSource, seriesSource]);
+  h.resolveNextHttp({data: {comments: []}});
+  await flushMicrotasks();
+  assert.equal(h.httpRequests.length, 2);
+  assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
+  assert.deepEqual(h.fileWrites, []);
+});
+
+test('turning off automatic loading stops further lookups and restores local playback', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [officialSource, seriesSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  await flushMicrotasks();
+  h.emitSidebar('dandanplay-set-auto-network', {autoNetwork: false});
+  h.resolveNextHttp({data: {matches: []}});
+  await flushMicrotasks();
+  assert.deepEqual(h.httpRequests.map(r => r.url), [officialApi + 'match']);
+  assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
+  assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
+});

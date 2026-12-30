@@ -8,7 +8,7 @@ archive="$temp_dir/danmaku-cosmos.iinaplgz"
 
 zip -q -r -MM "$archive" \
   LICENSE Info.json preferences.html main.js danmaku-document.js ipc-transport.js \
-  plugin-i18n.js episode-matcher.js ddp-client.js lib overlay sidebar \
+  plugin-i18n.js episode-matcher.js ddp-client.js ddp-sources.js lib overlay sidebar \
   -x '*.DS_Store' '*__MACOSX*'
 unzip -tq "$archive"
 mkdir -p dist

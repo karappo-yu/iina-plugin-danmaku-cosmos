@@ -1199,12 +1199,13 @@ function ddpUpdateUI() {
         for (var i = 0; i < ddpState.matches.length; i++) {
           (function(match) {
             var item = document.createElement('div');
-            var isSelected = ddpState.episodeId && String(match.episodeId) === String(ddpState.episodeId);
+            var isSelected = ddpState.episodeId && match.sourceId === ddpState.sourceId &&
+              String(match.episodeId) === String(ddpState.episodeId);
             item.className = 'dandanplay-match-item' + (isSelected ? ' selected' : '');
             item.setAttribute('data-clickable', '');
             var title = document.createElement('div');
             title.className = 'dandanplay-match-title';
-            title.textContent = match.animeTitle + ' - ' + match.episodeTitle;
+            title.textContent = (match.sourceName ? '[' + match.sourceName + '] ' : '') + match.animeTitle + ' - ' + match.episodeTitle;
             if (isSelected && ddpState.matchType) {
               var typeLabel = document.createElement('span');
               typeLabel.className = 'dandanplay-match-type-label';
@@ -1329,6 +1330,7 @@ onPluginMessage("dandanplay-status", function (data) {
       releasePendingBangumiItem();
     }
     if (data.episodeId !== undefined) ddpState.episodeId = data.episodeId;
+    if (data.sourceId !== undefined) ddpState.sourceId = data.sourceId;
     if (data.error !== undefined) ddpState.error = data.error;
     if (data.matches !== undefined) ddpState.matches = data.matches;
     if (data.autoNetwork !== undefined) ddpState.autoNetwork = data.autoNetwork;
@@ -1375,11 +1377,12 @@ onPluginMessage("dandanplay-search-result", function (data) {
         var item = document.createElement('div');
         item.className = 'dandanplay-search-result-item';
         item.dataset.animeId = String(anime.animeId);
+        item.dataset.sourceId = anime.sourceId || '';
         item.setAttribute('data-clickable', '');
 
         var title = document.createElement('div');
         title.className = 'dandanplay-search-result-title';
-        title.textContent = anime.animeTitle || '\u2014';
+        title.textContent = (anime.sourceName ? '[' + anime.sourceName + '] ' : '') + (anime.animeTitle || '\u2014');
 
         var sub = document.createElement('div');
         sub.className = 'dandanplay-search-result-episodes';
@@ -1399,7 +1402,8 @@ onPluginMessage("dandanplay-search-result", function (data) {
           item._epLoading = true;
           ddpPendingBangumiItem = item;
           sub.textContent = t('loading_episodes');
-          iina.postMessage("dandanplay-get-bangumi", { bangumiId: String(anime.animeId), animeTitle: anime.animeTitle, searchId: ddpSearchId });
+          iina.postMessage("dandanplay-get-bangumi", { bangumiId: String(anime.animeId), animeTitle: anime.animeTitle,
+            sourceId: anime.sourceId, searchId: ddpSearchId });
         });
 
         ddpSearchResults.appendChild(item);
@@ -1426,7 +1430,7 @@ onPluginMessage("dandanplay-bangumi-result", function (data) {
     var items = ddpSearchResults.querySelectorAll('.dandanplay-search-result-item');
     for (var i = 0; i < items.length; i++) {
       (function(item) {
-        if (item.dataset.animeId !== String(data.bangumiId)) return;
+        if (item.dataset.animeId !== String(data.bangumiId) || item.dataset.sourceId !== (data.sourceId || '')) return;
         item._epLoading = false;
         if (ddpPendingBangumiItem === item) ddpPendingBangumiItem = null;
 
@@ -1449,6 +1453,7 @@ onPluginMessage("dandanplay-bangumi-result", function (data) {
             epItem.addEventListener('click', function (e) {
               e.stopPropagation();
               iina.postMessage("dandanplay-select-episode", {
+                sourceId: data.sourceId,
                 episodeId: ep.episodeId,
                 animeTitle: animeTitle,
                 episodeTitle: ep.episodeTitle

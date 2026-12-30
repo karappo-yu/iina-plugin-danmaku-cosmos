@@ -3,6 +3,9 @@
 
 const PLUGIN_I18N = {
   en: {
+    ddp_custom: "Custom",
+    ddp_disabled: "Enable a source in IINA plugin settings",
+    ddp_timeout: "The server timed out",
     ddp_invalid_source: "Enter a valid HTTP or HTTPS server URL in IINA plugin settings",
     ddp_source_unavailable: "Cannot connect. Check the server URL and allowedDomains in Info.json",
     ddp_source_changed: "Source changed. Search again to refresh results.",
@@ -36,6 +39,9 @@ const PLUGIN_I18N = {
     duration_mismatch_no_offset: "Duration mismatch with danmaku file"
   },
   ja: {
+    ddp_custom: "カスタム",
+    ddp_disabled: "IINA のプラグイン設定で取得先を有効にしてください",
+    ddp_timeout: "サーバーがタイムアウトしました",
     ddp_invalid_source: "IINA のプラグイン設定で有効な HTTP または HTTPS の URL を入力してください",
     ddp_source_unavailable: "接続できません。サーバーの URL と Info.json の allowedDomains を確認してください",
     ddp_source_changed: "コメントの取得先が変更されました。もう一度検索してください",
@@ -69,6 +75,9 @@ const PLUGIN_I18N = {
     duration_mismatch_no_offset: "\u52d5\u753b\u306e\u9577\u3055\u304c\u30b3\u30e1\u30f3\u30c8\u30d5\u30a1\u30a4\u30eb\u3068\u4e00\u81f4\u3057\u307e\u305b\u3093"
   },
   zh: {
+    ddp_custom: "自定义源",
+    ddp_disabled: "请在 IINA 插件设置中启用弹幕源",
+    ddp_timeout: "弹幕源请求超时",
     ddp_invalid_source: "请在 IINA 插件设置中填写有效的 HTTP 或 HTTPS 弹幕源地址",
     ddp_source_unavailable: "无法连接自定义弹幕源，请检查服务地址和 Info.json 中的 allowedDomains",
     ddp_source_changed: "弹幕源已更改，请重新搜索",

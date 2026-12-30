@@ -941,3 +941,28 @@ test('interrupted density edits allow the next standalone change', () => {
     assert.deepEqual(h.messages.filter(m => m.name === 'set-danmaku-filter-density').map(m => m.data.density), [350, 400], finish);
   }
 });
+
+test('identical anime IDs expand and select episodes only on their originating source', () => {
+  const h = createSidebar();
+  h.elements.get('dandanplay-search-input').value = 'show';
+  h.elements.get('dandanplay-search-go-btn').fire('click');
+  h.flush();
+  const searchId = h.messages.findLast(m => m.name === 'dandanplay-search').data.searchId;
+  h.emit('dandanplay-search-result', {searchId, animes: [
+    {animeId: 1, animeTitle: 'Show', sourceId: '0-0', sourceName: 'DanDanPlay'},
+    {animeId: 1, animeTitle: 'Show', sourceId: '0-1', sourceName: 'Movies'}
+  ]});
+  const list = h.elements.get('dandanplay-search-results-list');
+  list.querySelectorAll = () => list.children;
+  const [first, second] = list.children;
+  assert.equal(second.children[0].textContent, '[Movies] Show');
+  second.fire('click');
+  const request = h.messages.findLast(m => m.name === 'dandanplay-get-bangumi').data;
+  assert.equal(request.sourceId, '0-1');
+  h.emit('dandanplay-bangumi-result', {...request, episodes: [{episodeId: 9, episodeTitle: 'Nine'}]});
+  assert.equal(first._epList, undefined);
+  second._epList.children[0].fire('click');
+  const selection = h.messages.findLast(m => m.name === 'dandanplay-select-episode').data;
+  assert.equal(selection.sourceId, '0-1');
+  assert.equal(selection.episodeId, 9);
+});

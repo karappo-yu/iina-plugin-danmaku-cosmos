@@ -39,6 +39,7 @@
     "danmakuFontFamily": "",
     "danmakuFontWeight": "500",
     "stylePreset": "nico",
+    "dandanplaySources": {},
     "dandanplaySource": "official",
     "dandanplayCustomBaseUrl": "",
     "dandanplayAppId": "",
