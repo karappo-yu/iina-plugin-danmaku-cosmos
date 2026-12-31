@@ -1,0 +1,71 @@
+/* Reuse the sidebar's adaptive colors, controls, tags and result rows. */
+html { background: var(--window-bg); }
+body:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--item-gap);
+  height: 100vh;
+  min-height: 240px;
+  min-width: 280px;
+  padding-top: 0;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Leave room for the native traffic lights and title-bar drag area. */
+#window-title {
+  flex: none;
+  margin: 0 calc(-1 * var(--sidebar-margin)) calc(-1 * var(--item-gap));
+  padding: 0 70px var(--item-gap);
+  line-height: 30px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: grab;
+}
+#window-title:active { cursor: grabbing; }
+#query, footer { flex: none; }
+#results { flex: 1; overflow: auto; min-height: 0; }
+#status { margin: 0 0 8px; overflow-wrap: anywhere; }
+#direct:not([hidden]) + #search { margin-top: var(--item-gap); }
+#results:has(#search:not([hidden])) #matches { max-height: 28vh; overflow: auto; }
+.section-header { padding-inline: 2px; }
+.choice, .show-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+}
+.choice input { flex: none; margin: 0; accent-color: var(--accent); }
+.choice:has(:checked) { background: var(--accent-soft); border-color: var(--accent); color: var(--label); }
+.details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dandanplay-search-result-item { padding: 0; cursor: default; }
+.show-toggle {
+  font: inherit;
+  font-weight: 500;
+  color: var(--label);
+  background: transparent;
+  border: 0;
+  padding: 9px 10px;
+  cursor: pointer;
+}
+.show-toggle::before {
+  content: '';
+  background: var(--select-arrow) center no-repeat;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  transform: rotate(-90deg);
+}
+.show-toggle[aria-expanded=true]::before { transform: none; }
+.show-toggle:focus-visible { outline-offset: -2px; }
+.episodes { padding: 0 8px 7px; }
+.episodes .network-progress, .episodes .dandanplay-error { margin-top: 0; }
+.episodes .choice { padding: 6px 8px; }
+footer { justify-content: flex-end; }
+footer button { min-width: 70px; }
+#load { color: var(--seg-active-text); background: var(--accent); border-color: transparent; }
+#load:enabled:hover { background: var(--accent-hover); }
+button:disabled { opacity: .5; cursor: default; }

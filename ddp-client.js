@@ -35,9 +35,21 @@ function ddpPathHash(videoPath) {
   return (hash >>> 0).toString(36);
 }
 
-function ddpCacheFile(videoPath) {
-  if (!videoPath) return null;
-  return '@data/danmaku-cache/' + ddpPathHash(videoPath) + '.json';
+// Keep existing official cache names. Never put the server's token path in a filename.
+function sourcePrefix(baseUrl) {
+  if (!baseUrl) return '';
+  // Use a wider, independent FNV-1a fingerprint for server namespaces. The
+  // legacy 32-bit video hash aliases even short paths such as /Ab and /BA.
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < baseUrl.length; i++) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(baseUrl.charCodeAt(i))) * 0x100000001b3n);
+  }
+  return 'custom-' + hash.toString(36) + '-';
+}
+
+function ddpCacheFile(videoPath, baseUrl) {
+  if (!videoPath || baseUrl === '') return null;
+  return '@data/danmaku-cache/' + sourcePrefix(baseUrl) + ddpPathHash(videoPath) + '.json';
 }
 
 function isDdpCacheStale(cachedAt) {
@@ -73,16 +85,23 @@ function createDdpClient(deps) {
   let ddpCacheDirPromise = null;
   let cacheWriteQueue = Promise.resolve();
 
-  function request(method, path, queryParams, body) {
-    let url = DDP_API_BASE + path;
+  function episodePath(episodeId, baseUrl) {
+    return 'dandanplay://' + sourcePrefix(baseUrl) + episodeId;
+  }
+
+  function request(baseUrl, method, path, queryParams, body) {
+    if (baseUrl !== null && !baseUrl) return Promise.reject(new Error(t('ddp_invalid_source')));
+    const url = (baseUrl === null ? DDP_API_BASE : baseUrl) + path;
     let options = {
       headers: {
-        'X-AppId': appId,
-        'X-AppSecret': appSecret,
         'Accept': 'application/json',
         'User-Agent': 'DanmakuCosmos/IINA'
       }
     };
+    if (baseUrl === null) {
+      options.headers['X-AppId'] = appId;
+      options.headers['X-AppSecret'] = appSecret;
+    }
     if (queryParams && typeof queryParams === 'object') {
       let strParams = {};
       for (let key in queryParams) {
@@ -96,8 +115,22 @@ function createDdpClient(deps) {
       options.data = body;
       options.headers['Content-Type'] = 'application/json';
     }
-    if (method === 'GET') return http.get(url, options);
-    return http.post(url, options);
+    // IINA may throw synchronously for disallowed hosts and include the entire
+    // URL in the exception. Keep custom server errors out of logs and WebViews.
+    try {
+      const response = method === 'GET' ? http.get(url, options) : http.post(url, options);
+      if (!response) return Promise.reject(new Error(t('ddp_source_unavailable')));
+      return response.catch(function (error) {
+        // IINA rejects HTTP failures with the same response dictionary as success.
+        if (error && typeof error.statusCode === 'number') {
+          throw new Error(httpError(baseUrl, error, baseUrl === null ? ddpParseBody(error) : null));
+        }
+        if (baseUrl === null && error instanceof Error) throw error;
+        throw new Error(t('ddp_source_unavailable'));
+      });
+    } catch (error) {
+      return Promise.reject(baseUrl === null ? error : new Error(t('ddp_source_unavailable')));
+    }
   }
 
   // DDP matches the first 16 MiB's MD5 and the full file size. Use an async
@@ -127,46 +160,43 @@ function createDdpClient(deps) {
     }
   }
 
-  function matchVideo(fileName, filePath, isCurrent) {
-    let nameWithoutExt = fileName.replace(/\.[^.]+$/, '');
-    return calcFileHash(filePath).then(function (hashInfo) {
-      if (isCurrent && !isCurrent()) return null;
-      if (hashInfo) {
-        return request('POST', '/api/v2/match', null, {
-          fileName: nameWithoutExt,
-          fileHash: hashInfo.hash,
-          fileSize: hashInfo.fileSize,
-          videoDuration: 0,
-          matchMode: 'hashAndFileName'
-        });
-      }
-      return request('POST', '/api/v2/match', null, {
-        fileName: nameWithoutExt,
-        fileHash: '00000000000000000000000000000000',
-        fileSize: 0,
-        videoDuration: 0,
-        matchMode: 'fileNameOnly'
-      });
-    });
+  function prepareMatch(fileName, info, edited = false) {
+    return {
+      // Edited names are already search terms. Preserve dotted suffixes like .S02E03.
+      fileName: edited ? fileName : fileName.replace(/\.[^.]+$/, ''),
+      fileHash: info ? info.hash : '00000000000000000000000000000000',
+      fileSize: info ? info.fileSize : 0,
+      videoDuration: 0,
+      matchMode: info ? 'hashAndFileName' : 'fileNameOnly'
+    };
   }
 
-  function searchAnime(keyword) {
-    return request('GET', '/api/v2/search/anime', { keyword: keyword });
+  function matchVideo(baseUrl, body) {
+    return request(baseUrl, 'POST', '/api/v2/match', null, body);
   }
 
-  function getComments(episodeId) {
-    return request('GET', '/api/v2/comment/' + episodeId, {
+  function searchAnime(baseUrl, keyword) {
+    return request(baseUrl, 'GET', '/api/v2/search/anime', { keyword: keyword });
+  }
+
+  function getComments(baseUrl, episodeId) {
+    const params = {
       withRelated: 'true',
       chConvert: '0' // OpenCC is the sole conversion policy.
-    });
+    };
+    if (baseUrl !== null) params.format = 'json';
+    return request(baseUrl, 'GET', '/api/v2/comment/' + episodeId, params);
   }
 
-  function getBangumi(bangumiId) {
-    return request('GET', '/api/v2/bangumi/' + bangumiId);
+  function getBangumi(baseUrl, bangumiId) {
+    return request(baseUrl, 'GET', '/api/v2/bangumi/' + bangumiId);
   }
 
-  function httpError(res, data) {
-    let base = data && typeof data.errorMessage === 'string' && data.errorMessage
+  function httpError(baseUrl, res, data) {
+    if (res && (res.statusCode === 401 || res.statusCode === 403)) {
+      return t('ddp_auth_error') + ' (' + res.statusCode + ')';
+    }
+    let base = baseUrl === null && data && typeof data.errorMessage === 'string' && data.errorMessage
       ? data.errorMessage : t('ddp_api_error');
     if (res && typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300)) {
       return base + ' (' + res.statusCode + ')';
@@ -200,8 +230,9 @@ function createDdpClient(deps) {
     }
   }
 
-  function saveVideoCache(videoPath, episodeId, animeTitle, episodeTitle, comments, cachedAt) {
-    if (!videoPath || !episodeId) return Promise.resolve(false);
+  function saveVideoCache(videoPath, episodeId, animeTitle, episodeTitle, comments, cachedAt, baseUrl) {
+    const cacheFile = ddpCacheFile(videoPath, baseUrl);
+    if (!cacheFile || !episodeId) return Promise.resolve(false);
     let content = JSON.stringify({
       videoPath: videoPath,
       episodeId: episodeId,
@@ -213,7 +244,7 @@ function createDdpClient(deps) {
     });
     cacheWriteQueue = cacheWriteQueue.then(ensureCacheDir).then(function (dir) {
       if (!dir) return false;
-      if (file.write(ddpCacheFile(videoPath), content) === false) throw new Error('Cache write failed');
+      if (file.write(cacheFile, content) === false) throw new Error('Cache write failed');
       return true;
     }).catch(function (e) {
       log.log('[ddp] saveVideoCache error: ' + e);
@@ -222,10 +253,10 @@ function createDdpClient(deps) {
     return cacheWriteQueue;
   }
 
-  function readVideoCache(videoPath) {
+  function readVideoCache(videoPath, baseUrl) {
     if (!videoPath) return null;
     try {
-      let f = ddpCacheFile(videoPath);
+      let f = ddpCacheFile(videoPath, baseUrl);
       if (!f || !file.exists(f)) return null;
       let content = file.read(f);
       if (!content) return null;
@@ -243,6 +274,9 @@ function createDdpClient(deps) {
   }
 
   return {
+    calcFileHash: calcFileHash,
+    prepareMatch: prepareMatch,
+    episodePath: episodePath,
     matchVideo: matchVideo,
     searchAnime: searchAnime,
     getComments: getComments,

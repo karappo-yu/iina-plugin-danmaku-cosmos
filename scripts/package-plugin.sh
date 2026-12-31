@@ -7,8 +7,8 @@ trap 'rm -rf "$temp_dir"' EXIT
 archive="$temp_dir/danmaku-cosmos.iinaplgz"
 
 zip -q -r -MM "$archive" \
-  LICENSE Info.json main.js danmaku-document.js ipc-transport.js \
-  plugin-i18n.js episode-matcher.js ddp-client.js lib overlay sidebar \
+  LICENSE Info.json preferences.html main.js danmaku-document.js ipc-transport.js \
+  plugin-i18n.js episode-matcher.js ddp-client.js ddp-sources.js lib overlay sidebar match-picker \
   -x '*.DS_Store' '*__MACOSX*'
 unzip -tq "$archive"
 mkdir -p dist

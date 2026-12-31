@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Danmaku Cosmos</title>
+  <link rel="stylesheet" href="../sidebar/index.css?v=68">
+  <link rel="stylesheet" href="../sidebar/light.css" id="light-theme" media="(prefers-color-scheme: light)">
+  <link rel="stylesheet" href="index.css?v=3">
+  <script defer src="index.js?v=4"></script>
+</head>
+<body hidden>
+  <header id="window-title"></header>
+  <form id="query" class="iina-card">
+    <label for="filename" id="label" class="section-title"></label>
+    <div class="dandanplay-search-input-row">
+      <input id="filename" type="text" required autocomplete="off" spellcheck="false" autocorrect="off">
+      <button id="retry" class="danmaku-file-action-btn" type="submit"></button>
+    </div>
+  </form>
+  <main id="results">
+    <div id="status" role="status" hidden></div>
+    <section id="direct" hidden>
+      <div class="section-header"><h2 id="direct-title" class="section-title"></h2><span id="direct-count" class="section-meta"></span></div>
+      <div id="matches"></div>
+    </section>
+    <section id="search" hidden>
+      <div class="section-header"><h2 id="search-title" class="section-title"></h2><span id="search-count" class="section-meta"></span></div>
+      <div id="shows"></div>
+    </section>
+  </main>
+  <footer class="control-row">
+    <button id="skip" class="danmaku-file-action-btn"></button>
+    <button id="load" class="danmaku-file-action-btn"></button>
+  </footer>
+</body>
+</html>

@@ -5,7 +5,8 @@
 }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
+  --window-bg: #1e1e1e;
 
   /* IINA 1.5 Dark tokens (default; follows WKWebView effectiveAppearance) */
   --container-bg: rgba(128, 128, 128, 0.12);
@@ -59,52 +60,6 @@
   --card-padding: 12px;
   --stack-gap: 14px;
   --item-gap: 10px;
-}
-
-@media (prefers-color-scheme: light) {
-  :root {
-    --container-bg: rgba(128, 128, 128, 0.09);
-    --container-border: rgba(0, 0, 0, 0.15);
-    --subsurface-bg: rgba(0, 0, 0, 0.04);
-    --tab-track-bg: rgba(0, 0, 0, 0.06);
-    --tab-active-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.78));
-    --tab-active-border: rgba(0, 0, 0, 0.14);
-    --tab-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
-
-    --label: rgba(0, 0, 0, 0.85);
-    --secondary-label: rgba(0, 0, 0, 0.55);
-    --tertiary-label: rgba(0, 0, 0, 0.35);
-    --separator: rgba(0, 0, 0, 0.09);
-
-    --accent: #007aff;
-    --accent-hover: #0066d6;
-    --accent-soft: rgba(0, 122, 255, 0.14);
-    --danger: #ff3b30;
-    --danger-soft: rgba(255, 59, 48, 0.10);
-
-    --control-bg: rgba(255, 255, 255, 0.72);
-    --control-bg-hover: rgba(255, 255, 255, 0.92);
-    --control-bg-active: rgba(0, 0, 0, 0.08);
-    --control-border: rgba(0, 0, 0, 0.14);
-    --control-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.08);
-    --input-bg: rgba(255, 255, 255, 0.78);
-    --input-border: rgba(0, 0, 0, 0.14);
-
-    --seg-track: rgba(0, 0, 0, 0.08);
-    --seg-sep: rgba(0, 0, 0, 0.14);
-    --seg-active-text: #ffffff;
-
-    --tag-bg: rgba(0, 0, 0, 0.07);
-    --row-hover: rgba(0, 0, 0, 0.04);
-
-    --switch-off: rgba(120, 120, 128, 0.28);
-    --track: rgba(0, 0, 0, 0.15);
-    --thumb: #ffffff;
-    --thumb-border: rgba(0, 0, 0, 0.14);
-    --thumb-shadow: 0 1px 2.5px rgba(0, 0, 0, 0.22);
-
-    --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23000000' stroke-opacity='0.55' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round' d='M3.25 4.75L6 7.5L8.75 4.75'/%3E%3C/svg%3E");
-  }
 }
 
 html {
@@ -704,6 +659,10 @@ input[type="color"]::-webkit-color-swatch {
 
 .danmaku-file-type-tag {
   flex-shrink: 0;
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 1px 4px;
   border-radius: var(--radius-tag);
   background: var(--tag-bg);
@@ -807,6 +766,56 @@ input[type="color"]::-webkit-color-swatch {
   color: var(--secondary-label);
 }
 
+[data-network-control][hidden] {
+  display: none;
+}
+
+#ddp-auto-network-row[hidden] + .toggle-row {
+  border-top: none;
+}
+
+.network-progress:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 8px;
+  padding: 2px;
+  font-size: 11px;
+  color: var(--secondary-label);
+  overflow-wrap: anywhere;
+}
+
+.network-progress::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: network-spin 0.8s linear infinite;
+}
+
+@keyframes network-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .network-progress::before { animation: none; }
+}
+
+#dandanplay-search-message {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#dandanplay-search-count {
+  margin-left: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .dandanplay-error {
   margin-top: 8px;
   padding: 6px 9px;
@@ -814,6 +823,11 @@ input[type="color"]::-webkit-color-swatch {
   color: var(--danger);
   background: var(--danger-soft);
   border-radius: var(--radius-control);
+}
+
+.dandanplay-error.no-match {
+  color: var(--secondary-label);
+  background: var(--container-bg);
 }
 
 .card-stack .dandanplay-error {
@@ -859,6 +873,7 @@ input[type="color"]::-webkit-color-swatch {
 
 .dandanplay-search-result-title,
 .dandanplay-match-title {
+  overflow-wrap: anywhere;
   font-weight: 500;
   margin-bottom: 2px;
 }
