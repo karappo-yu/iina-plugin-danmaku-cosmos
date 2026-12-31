@@ -27,12 +27,13 @@ function createMatchPicker({win, post, lang, title, getAppearance, setTimeout, c
 
   function skip() {
     const current = session;
+    if (!current) return;
     close();
     current.onSkip();
   }
 
   function currentRequest(current) {
-    return current === session && current.isCurrent();
+    return current === session && current.isCurrent() && current === session;
   }
 
   // Called only from main-run-loop timers and WebKit message handlers.

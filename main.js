@@ -932,6 +932,24 @@ function ddpResetState(notify = true) {
   if (notify) ddpSyncState(true);
 }
 
+// Cancel an automatic lookup without invalidating sidebar searches that may
+// be running at the same time. The full reset also advances search and
+// bangumi generations, which is only appropriate for an explicit state reset.
+function cancelAutomaticDdpLoad() {
+  matchPicker.close();
+  ddpRequestOrigin = undefined;
+  ddpRequestGeneration += 1;
+  commitState({dandanplayState: {
+    status: 'idle',
+    episodeId: null,
+    sourceId: null,
+    error: '',
+    matches: null,
+    matchType: ''
+  }});
+  ddpSyncState();
+}
+
 // Only a generation-scoped ID and a display name cross the sidebar bridge.
 // A late click must never resolve to another server after a reorder.
 function ddpSourceId(source) {
@@ -1043,7 +1061,8 @@ function startDdpRequest(origin, videoUrl, loadGeneration) {
     if (generation !== ddpRequestGeneration || videoUrl !== currentVideoUrl ||
         loadGeneration !== danmakuLoadGeneration || syncDdpSources()) return false;
     if (origin !== DDP_LOAD_ORIGIN.MANUAL && !pluginState.danmakuEnabled) {
-      ddpResetState();
+      cancelAutomaticDdpLoad();
+      loadFirstLocalDanmaku();
       return false;
     }
     return true;
@@ -1127,7 +1146,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
   function isCurrent() {
     if (!currentRequest()) return false;
     if (manual || pluginState.dandanplayAutoNetwork) return true;
-    ddpResetState();
+    cancelAutomaticDdpLoad();
     if (!pluginState.currentDanmakuStatus.isLoaded) loadFirstLocalDanmaku();
     return false;
   }
@@ -1199,7 +1218,9 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
       if (!isCurrent()) return;
       if (!firstError) firstError = sourceError(source, err);
       if (match) {
-        commitDdpState({status: 'matching', episodeId: null, sourceId: null, matches: null, matchType: ''});
+        candidates.push(match);
+        commitDdpState({status: 'matching', episodeId: null, sourceId: match.sourceId,
+          matches: candidates.slice(), matchType: ''});
         ddpSyncState();
       }
       continue;
@@ -1211,6 +1232,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
   if (candidates.length) {
     commitDdpState({status: 'matched', matches: candidates});
     ddpSyncState();
+    if (firstError && !manual && ddpFallbackToLocal(true)) return;
     if (!manual && preferences.get('dandanplayMatchPicker') === true && matchPicker.show({
       fileName: byName.fileName.trim(), matches: candidates, isCurrent,
       singleSourceName: activeDdpSources.length === 1 ? activeDdpSources[0].name : '',
@@ -1221,7 +1243,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
       retry: queryPickerResults, episodes: queryPickerEpisodes, noMatch: t('ddp_no_match'),
       onSkip: () => ddpFallbackToLocal(), onChoose: selectEpisode
     })) return;
-    ddpFallbackToLocal();
+    ddpFallbackToLocal(!!firstError);
   } else if (firstError) {
     finishDdpFailure(firstError, t('ddp_load_failed'));
   } else {
