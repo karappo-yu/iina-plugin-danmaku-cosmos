@@ -80,7 +80,6 @@ var ddpSearchResultsToggle = document.getElementById("dandanplay-search-results-
 var ddpSearchResultsHeader = document.getElementById("dandanplay-search-results-header");
 var ddpSearchResultsArrow = document.getElementById("dandanplay-search-results-arrow");
 var ddpSearchResultsWrapper = document.getElementById("dandanplay-search-results");
-var ddpAutoNetwork = document.getElementById("ddp-auto-network");
 
 var ddpState = {
   hasSources: true,
@@ -88,8 +87,7 @@ var ddpState = {
   episodeId: null,
   error: null,
   matches: null,
-  matchType: '',
-  autoNetwork: false
+  matchType: ''
 };
 
 var settingsSections = [
@@ -234,7 +232,6 @@ var i18n = {
     dandanplay_search: "Search",
     dandanplay_search_go: "Go",
     dandanplay_match: "Network Match",
-    ddp_auto_network: "Auto-load network danmaku",
     canvas_renderer: "Use Canvas renderer",
     danmaku_force_simplified: "Force Simplified Chinese",
     danmaku_auto_offset: "Auto set intro offset",
@@ -305,7 +302,6 @@ var i18n = {
     dandanplay_search: "\u691c\u7d22",
     dandanplay_search_go: "Go",
     dandanplay_match: "\u30cd\u30c3\u30c8\u30de\u30c3\u30c1",
-    ddp_auto_network: "\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u30b3\u30e1\u30f3\u30c8\u3092\u81ea\u52d5\u8aad\u307f\u8fbc\u307f",
     canvas_renderer: "Canvas \u63cf\u753b\u3092\u4f7f\u7528",
     danmaku_force_simplified: "\u7c21\u4f53\u5b57\u306b\u5f37\u5236\u5909\u63db",
     danmaku_auto_offset: "\u30aa\u30d5\u30bb\u30c3\u30c8\u81ea\u52d5\u8a2d\u5b9a",
@@ -376,7 +372,6 @@ var i18n = {
     dandanplay_search: "\u624b\u52a8\u641c\u7d22",
     dandanplay_search_go: "\u641c\u7d22",
     dandanplay_match: "\u7f51\u7edc\u5339\u914d",
-    ddp_auto_network: "\u81ea\u52a8\u52a0\u8f7d\u7f51\u7edc\u5f39\u5e55",
     canvas_renderer: "\u4f7f\u7528 Canvas \u6e32\u67d3",
     danmaku_force_simplified: "\u5f3a\u5236\u8f6c\u6362\u7b80\u4f53", 
     danmaku_auto_offset: "\u81ea\u52a8\u8bbe\u7f6e\u7247\u5934\u504f\u79fb", 
@@ -1218,7 +1213,6 @@ function ddpUpdateUI() {
       }
     }
 
-    if (ddpAutoNetwork) ddpAutoNetwork.checked = ddpState.autoNetwork;
 
     var hasMatches = ddpState.matches && ddpState.matches.length > 0;
     if (ddpMatches) ddpMatches.style.display = '';
@@ -1257,12 +1251,6 @@ function ddpUpdateUI() {
       }
     }
   } catch (e) {}
-}
-
-if (ddpAutoNetwork) {
-  ddpAutoNetwork.addEventListener("change", function () {
-    iina.postMessage("dandanplay-set-auto-network", { autoNetwork: ddpAutoNetwork.checked });
-  });
 }
 
 var ddpMatchBtn = document.getElementById("dandanplay-match-btn");
@@ -1380,7 +1368,6 @@ onPluginMessage("dandanplay-status", function (data) {
     if (data.sourceId !== undefined) ddpState.sourceId = data.sourceId;
     if (data.error !== undefined) ddpState.error = data.error;
     if (data.matches !== undefined) ddpState.matches = data.matches;
-    if (data.autoNetwork !== undefined) ddpState.autoNetwork = data.autoNetwork;
     if (data.matchType !== undefined) ddpState.matchType = data.matchType;
     ddpUpdateUI();
   } catch (e) {}
@@ -1774,6 +1761,7 @@ iina.postMessage("danmaku-browser-watch", { watch: false });
 // Closing the sidebar on the Filter tab sends no tab switch; pause the
 // playback-time push while hidden and resume it when shown again.
 document.addEventListener("visibilitychange", function () {
+  iina.postMessage('sidebar-visibility', {visible: document.visibilityState !== 'hidden'});
   if (document.visibilityState === 'hidden') endDensityInputEdit();
   if (activeTabName !== 'filter') return;
   if (document.visibilityState === 'hidden') {
@@ -1981,4 +1969,4 @@ if (typeof ResizeObserver !== 'undefined') {
   }).observe(browserList.el);
 }
 
-iina.postMessage("request-state");
+iina.postMessage("request-state", {visible: document.visibilityState !== 'hidden'});

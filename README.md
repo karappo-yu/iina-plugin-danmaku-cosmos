@@ -25,22 +25,21 @@
 
 - **本地文件自动加载**：打开视频时自动查找同目录下的弹幕文件（同名文件、`弹幕` / `Comments` / `コメント` 子文件夹、按集数匹配），也可通过侧边栏或菜单手动选择
 - **支持格式**：Niconico XML、Niconico V1 / 旧版 JSON、Bilibili XML
-- **弹弹play 网络弹幕**：为当前视频匹配网络弹幕（文件 hash 精确匹配 → 文件名匹配 → 手动搜索）；每个源的缓存有效期为 24 小时，网络失败时可使用标记为「(旧)」的过期缓存。支持切换网络优先或本地优先
-  - 自动匹配默认关闭，可在插件设置页顶部的开关或侧边栏的「自动加载网络弹幕」开启（两处同步）；关闭时仍可点「网络匹配」或「手动搜索」按需获取
-  - 匹配时会向依次尝试的服务器发送文件名。只有启用 Hash 匹配的源才会收到文件前 16 MB 的 MD5 和文件大小（如可用）。手动搜索会向所有已启用的源发送关键词。请仅启用可信的服务器。
+- **弹幕自动加载** 在 **IINA → 设置 → 插件 → Danmaku Cosmos → ⓘ** 中选择加载方式，点「添加方式」，用 ↑ / ↓ 排序，点 − 删除。默认只加载本地弹幕。清空列表即可关闭自动加载，侧边栏的手动功能仍然可用。
+  - 从上到下依次尝试，成功后停止。没有结果、加载失败、源不可用或取消选集时继续下一项。未添加本地匹配时不会自动回退到本地。修改顺序会取消进行中的自动匹配，已加载的弹幕保持不变。
+  - 例如，依次添加「网络 Hash 匹配（弹弹play）」「本地文件名匹配」「网络文件名匹配（danmu_api）」。只有前两项都失败时，才会向 danmu_api 查询候选并弹窗选集。同一源可以分别做一次 Hash 匹配和一次文件名匹配。要按顺序匹配多个源，请先把「全部已启用的源」改为单个源，再添加下一步。
+  - 升级时，原来关闭自动网络加载的用户保留本地匹配。原来开启的用户按原顺序保留已启用的 Hash 源，开启过选集弹窗时再添加网络文件名匹配，最后尝试本地。原本只在侧边栏显示的文件名候选可通过「网络匹配」手动获取。
   - 缓存目录：`~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
 
 #### 网络弹幕源和优先级
 
 在 **IINA → 设置 → 插件** 中点击 **Danmaku Cosmos** 右侧的 ⓘ，再点「添加自定义源」，填写名称和兼容弹弹play v2 的地址。可添加多个服务器，如 [danmu_api](https://github.com/huangxd-/danmu_api) 的 `http://127.0.0.1:9321/mytoken`。无需 Token 时去掉 `/mytoken`，末尾的 `/api/v2` 可省略。地址（含 Token）保存在本机插件偏好设置中，请勿分享。退出 IINA 前请点「完成」保存。
 
-- 默认只启用弹弹play 官方。勾选要用的源，用 ↑ 和 ↓ 调整优先级。取消勾选会保留地址，全部取消后不再发起网络请求，侧边栏会隐藏「网络匹配」「手动搜索」和「自动加载网络弹幕」。本地弹幕仍可正常使用。
-- 官方源默认使用 Hash 匹配。自定义源（含已保存的源）默认只按文件名匹配。确认服务器支持后，可在对应地址下勾选「启用 Hash 匹配」。勾选后，插件会自动加载服务端确认匹配的剧集。**使用 danmu_api 时请保持关闭**。它只按文件名匹配，不校验 `fileHash`，开启后可能跳过选集确认。
-- 插件设置页顶部和侧边栏都能开关「自动加载网络弹幕」，两边状态同步。「自动加载网络弹幕」开启时，插件按源优先级检查缓存和匹配结果，每次网络请求最多等待 15 秒。手动匹配和搜索只在侧边栏显示结果。
-- 「自动匹配无精确结果时弹出选集窗口」默认关闭。关闭时不弹窗，文件名候选仍保留在侧边栏供手动点选，插件同时尝试加载本地弹幕。普通视频播放不会被弹窗打断。需要确认选集时可在插件设置页开启。开启后，若没有可用的精确匹配或有效缓存但有文件名候选，会弹出一个选集窗口，即使只有一个候选也需确认。
-- 在弹窗中输入文件名或番剧名，按回车或点「重新匹配」，插件会同时向已启用的源请求文件名匹配和番剧搜索。展开番剧即可选集，双击剧集或选中后按回车加载。按 Esc 或关闭窗口会尝试加载本地弹幕，文件名候选保留在侧边栏。
-- 手动搜索会同时查询已启用的源，显示还在等待的源和已完成的数量。先返回的结果可以直接选集，后续结果按优先级插入。
-- 选集和下载使用该结果所属的服务器。弹幕列表用 `DDP` 标记官方源，自定义源显示设置中的名称。不同服务器分开缓存，只有官方源会收到官方凭据。
+- 默认启用弹弹play 官方。取消勾选可停用源并保留地址，删除源会同时移除指定该源的步骤。全部停用时不发起网络请求。
+- **网络 Hash 匹配** 默认选择弹弹play，发送文件名、文件前 16 MiB 的 MD5 和文件大小。无法计算时跳过。只对确认校验 `fileHash` 的服务器使用此方式，**danmu_api 请使用文件名匹配**，否则可能跳过选集确认。
+- **网络文件名匹配** 默认向全部启用的源发送文件名，也可指定单个源。有候选就弹窗，即使只有一个也需确认。输入文件名或番剧名后按回车可在本步骤的源中重新匹配和搜索。双击剧集或按回车加载，按 Esc 或关闭窗口继续下一项。
+- 侧边栏「网络匹配」对官方源尝试 Hash，对自定义源使用文件名。「手动搜索」向所有启用的源发送关键词。只启用可信服务器。每个网络请求最多等待 15 秒。选集和下载始终使用结果所属的服务器，官方凭据只发给官方源。
+- 每个源单独缓存 24 小时。只有匹配方式明确的 Hash 缓存能在对应步骤自动加载，文件名匹配在确认同一剧集后可复用缓存。旧版和过期缓存可在侧边栏手动选择。
 - 默认允许弹弹play、`127.0.0.1`、`localhost` 和 `::1`。如需访问其他主机，退出 IINA，在 `~/Library/Application Support/com.colliderli.iina/plugins/` 下找到本插件的 `Info.json`，将主机名或 IP（如 `danmu.example.com`，不含协议、端口和路径）添加到 `allowedDomains` 数组，再启动 IINA。IPv6 地址在 URL 中要加方括号（如 `http://[::1]:9321`），在白名单中直接写 `::1`。更新插件后可能需要重新添加。远程连接建议使用 HTTPS。
 
 #### 弹幕风格
@@ -89,21 +88,21 @@ IINA で動画を見ながらコメントを流せるプラグインです。Nic
 
 - **ローカルファイルの自動読み込み**：動画を開くと、同じフォルダ内のコメントファイルを自動で検出します（同名ファイル、`弹幕` / `Comments` / `コメント` フォルダ、ファイル名の話数番号による自動一致）。サイドバーやメニューから手動で選ぶこともできます
 - **対応フォーマット**：Niconico XML、Niconico V1 / 旧版 JSON、Bilibili XML
-- **DanDanPlay オンラインコメント**：再生中の動画に合うオンラインコメントをマッチングします（ファイルハッシュによる完全一致 → ファイル名による候補照合 → 手動検索）。キャッシュの有効期間は取得先ごとに 24 時間です。通信に失敗した場合は「(旧)」と表示される期限切れのキャッシュも使用できます。オンライン優先 / ローカル優先の切り替えにも対応しています
-  - 自動マッチングは既定でオフです。プラグイン設定の上部スイッチまたはサイドバーの「ネットワークコメントを自動読み込み」（両方同期）でオンにできます。オフのままでも「ネットマッチ」や「検索」で必要なときに取得できます
-  - 照合するサーバーにはファイル名を送信します。先頭 16 MB の MD5 とファイルサイズは取得できる場合にハッシュ照合が有効なサーバーにだけ送信します。手動検索では有効なすべての取得先に検索語を送信します。信頼できるサーバーだけを有効にしてください。
+- **コメントの自動読み込み** は **IINA → 設定 → プラグイン → Danmaku Cosmos → ⓘ** で設定します。方法を選び「追加」を押し、↑ / ↓ で並べ替え、− で削除します。初期設定はローカルのみです。すべて削除しても手動読み込みは使えます。
+  - 上から順に試して成功したら終了します。候補なし、失敗、無効な取得先、選択のキャンセル時は次に進みます。ローカルの手順を追加しない限り、ローカルファイルは自動で読み込まれません。順序を変更すると進行中の自動照合を中止し、読み込み済みのコメントは維持します。
+  - 例として、DanDanPlay のハッシュ照合、ローカル、danmu_api のファイル名照合の順に設定すると、最初の 2 つが失敗した場合のみ選択画面が開きます。同じ取得先にはハッシュ照合とファイル名照合をそれぞれ 1 回ずつ設定できます。取得先を順番に試すには、「有効な取得先すべて」を個別の取得先に変更してから次の手順を追加します。
+  - 旧設定でネットワークの自動読み込みがオフならローカルのみになります。オンなら有効なハッシュ取得先を元の順で使用し、選択画面を有効にしていた場合はファイル名照合を追加して、最後にローカルを試します。以前サイドバーに自動表示されていたファイル名の候補は、手動照合で取得できます。
   - キャッシュの保存先：`~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
 
 #### オンラインコメントの取得先と優先順位
 
 **IINA → 設定 → プラグイン** で **Danmaku Cosmos** の右側にある ⓘ を押し、「取得先を追加」をクリックし、名前と DanDanPlay v2 互換の URL を入力します。複数のサーバーを追加できます。[danmu_api](https://github.com/huangxd-/danmu_api) の例は `http://127.0.0.1:9321/mytoken` です。トークンが不要なら `/mytoken` を省きます。末尾の `/api/v2` は省略できます。トークンを含む URL はローカルのプラグイン設定に保存されるため、共有しないでください。IINA の終了前に「完了」を押して保存してください。
 
-- 初期状態では DanDanPlay 公式だけが有効です。使用する取得先にチェックを入れ、↑ と ↓ で優先順位を変更します。チェックを外しても URL は残ります。すべて外すと通信を停止し、サイドバーの照合、手動検索、自動読み込みの項目が非表示になります。変更は次回の検索または照合から有効です。
-- 公式はハッシュ照合を使用します。登録済みを含め、カスタムの取得先は既定でファイル名のみを使います。対応するサーバーで「ハッシュ照合を有効にする」にチェックを入れると、サーバーが一致と判定したエピソードを自動で読み込みます。**danmu_api ではオフのままにしてください**。ファイル名だけで判定し、`fileHash` を照合しないため、確認なしで読み込む場合があります。
-- 「ネットワークコメントを自動読み込み」はプラグイン設定の上部とサイドバーのどちらでも切り替えられ、状態は同期します。自動読み込みでは優先順に取得先を確認し、各リクエストの待ち時間は最長 15 秒です。手動の照合や検索にはサイドバーを使います。
-- 「自動照合で完全一致しないときにエピソード選択を開く」は既定でオフです。オフではウィンドウを開かず、ファイル名の候補はサイドバーに残って手動で選べ、プラグインはローカルコメントの読み込みを試みます。通常の動画でポップアップに妨げられることはありません。確認して選びたい場合はプラグイン設定でオンにしてください。オンでは、有効なキャッシュや完全一致がなくファイル名の候補がある場合にだけ選択画面が開き、候補が 1 件でも確認が必要です。
-- ファイル名または作品名を入力して Return または「再照合」を押すと、有効な取得先でファイル名の照合と作品検索を同時に行います。作品を展開してエピソードを選び、Return またはダブルクリックで読み込めます。Esc またはウインドウを閉じるとローカルコメントを探し、ファイル名の候補はサイドバーに残ります。
-- 手動検索では有効な取得先を並行して検索し、取得先名付きの結果を優先順に表示します。エピソードとコメントは選んだ結果のサーバーから取得します。キャッシュは取得先ごとに分かれ、公式の認証情報は公式サーバーにのみ送信されます。
+- 初期状態では DanDanPlay 公式だけが有効です。チェックを外すと URL を保持したまま無効になります。取得先の削除時はその取得先を指定した手順も削除されます。
+- **オンラインのハッシュ照合** は既定で DanDanPlay にファイル名、先頭 16 MiB の MD5、ファイルサイズを送信します。計算できない場合は次に進みます。`fileHash` を検証するサーバーだけを指定してください。**danmu_api ではファイル名照合を使用してください**。
+- **オンラインのファイル名照合** は指定した取得先（既定では有効なすべての取得先）にファイル名を送信します。候補が 1 件でも確認が必要です。ファイル名や作品名を入力し Return で同じ取得先に再照合と検索を行います。ダブルクリックまたは Return で読み込み、Esc またはウィンドウを閉じると次に進みます。
+- 手動照合は公式でハッシュ、カスタムでファイル名を使います。手動検索は有効な全取得先に検索語を送信します。信頼できるサーバーのみ有効にしてください。各リクエストは最長 15 秒です。公式の認証情報は公式のみに送信します。
+- キャッシュは取得先ごとに 24 時間有効です。ハッシュ照合によるキャッシュだけを対応する手順で自動的に読み込みます。ファイル名照合では同じエピソードを確認した後で再利用します。旧版や期限切れのキャッシュは手動で選べます。
 - 既定では DanDanPlay、`127.0.0.1`、`localhost`、`::1` に接続できます。他のサーバーを使う場合は IINA を終了し、`~/Library/Application Support/com.colliderli.iina/plugins/` 内の本プラグインの `Info.json` を開きます。`allowedDomains` 配列にホスト名または IP のみ（例 `danmu.example.com`）を追加し、IINA を起動します。IPv6 は URL では `http://[::1]:9321` のように角括弧で囲み、許可リストには `::1` と記入します。更新後は再設定が必要な場合があります。リモート接続には HTTPS を推奨します。
 
 #### コメントスタイル
@@ -152,21 +151,21 @@ An IINA plugin for overlaying danmaku (bullet comments) on videos. Supports loca
 
 - **Auto-load local files**: Automatically looks for local comment files alongside the video (matching filenames, `弹幕` / `Comments` / `コメント` subfolders, and episode-number matching). Files can also be loaded manually from the sidebar or menu.
 - **Supported formats**: Niconico XML, Niconico V1 / legacy JSON, and Bilibili XML.
-- **DanDanPlay online danmaku**: Matches online comments for the current video (exact file-hash match → filename match → manual search). Each source has a 24-hour cache. Expired entries marked "(old)" remain available if the network fails. Supports online-first and local-first priority modes.
-  - Automatic matching is off by default. Turn it on with the toggle at the top of plugin settings or "Auto-load network danmaku" in the sidebar; both stay in sync. With it off, "Network Match" and "Search" still fetch comments on demand.
-  - Matching sends the filename to each server tried. Only sources with hash matching enabled receive the MD5 of the first 16 MB and the file size when available. Manual search sends your keywords to every enabled source. Enable only servers you trust.
+- **Automatic loading** is under **IINA → Settings → Plugins → Danmaku Cosmos → ⓘ**. Choose a method, click **Add step**, reorder with ↑ / ↓ and remove with −. New installations load local files only. Clear the list to disable automatic loading. Manual controls remain available.
+  - Steps run from top to bottom and stop at the first success. A miss, failure, unavailable source or canceled picker advances to the next step. Only listed methods run. Editing the order cancels pending automatic matching and leaves loaded comments in place.
+  - For example, add a DanDanPlay hash match, local files, then a danmu_api filename match. The picker opens only if both earlier methods fail and there are candidates. Each source can have one hash match and one filename match. To try servers in sequence, change “All enabled sources” to a single server before adding the next filename step.
+  - Upgrades with automatic network matching off start with local files only. If it was on, enabled hash sources keep their order, followed by a filename step if the picker was enabled, then local files. Use the sidebar to request filename suggestions manually.
   - Cache folder: `~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
 
 #### Online sources and priority
 
 In **IINA → Settings → Plugins**, click ⓘ next to **Danmaku Cosmos**, then click **Add server** and enter a name and a DanDanPlay v2 URL. You can add multiple servers. For [danmu_api](https://github.com/huangxd-/danmu_api), try `http://127.0.0.1:9321/mytoken`. Omit `/mytoken` if the service requires no token. A trailing `/api/v2` is optional. The URL, including any token, is stored in local plugin preferences. Keep it private. Click **Done** to save before quitting IINA.
 
-- Only DanDanPlay is enabled by default. Check the sources you want and use ↑ and ↓ to change their priority. Unchecking a source keeps its address. Uncheck all sources to stop network requests and hide the matching, search and auto-load controls in the sidebar. Changes apply to the next search or match.
-- The official source uses hash matching. Custom sources, including previously saved ones, default to filename matching. Check **Enable hash matching** only for compatible servers. The plugin will automatically load episodes the server reports as a match. **Leave this off for danmu_api.** It matches by filename and ignores `fileHash`, so enabling this option can skip episode confirmation.
-- Auto-load network danmaku can be toggled at the top of plugin settings or in the sidebar, and both stay in sync. Automatic loading checks sources in priority order, and each network request has a 15-second wait limit. Manual matching and search stay in the sidebar.
-- "Open episode picker when auto-match has no exact result" is off by default. With it off, no window opens. Filename candidates stay in the sidebar for manual selection and the plugin tries to load local comments, so ordinary videos are not interrupted by popups. Turn it on in plugin settings if you want to confirm a candidate first. With it on, a window shows filename candidates for confirmation when no fresh cache or playable exact match is available, even if there is just one candidate.
-- Enter a filename or series title and press Return or **Match again**. The plugin sends the text to each enabled source for both filename matching and title search. Expand a series to see its episodes. Double-click an episode or select it and press Return to load it. Press Escape or close the window to try local comments and keep filename candidates in the sidebar.
-- Manual search queries all enabled sources in parallel. Results show the source name and follow priority order. Episode lists and downloads stay on the selected server. Each server has a separate cache. Only the official source receives DanDanPlay app credentials.
+- Only DanDanPlay is enabled by default. Uncheck a source to retain its address. Deleting a source also removes steps assigned to it. Disable all sources to stop network requests.
+- **Online hash match** defaults to DanDanPlay. It sends the filename, MD5 of the first 16 MiB and file size. An unreadable hash skips the step. Choose only servers that verify `fileHash`. **Use filename matching for danmu_api** to avoid skipping episode confirmation.
+- **Online filename match** sends the filename to one chosen source or all enabled sources by default. Confirm even a single candidate. Enter a filename or series title and press Return to match and search again using the same sources. Double-click an episode or press Return to load it. Escape or closing the window advances to the next step.
+- Manual matching in the sidebar tries a hash on the official service and uses filenames on custom servers. Manual search sends keywords to all enabled sources. Enable only trusted servers. Each request times out after 15 seconds. Downloads use the selected result’s server. Only the official service receives DanDanPlay app credentials.
+- Each source has a 24-hour cache. Only a confirmed hash result can load automatically at its corresponding hash step. Filename matching can reuse cached comments after you confirm the same episode. Legacy and expired entries remain available for manual selection.
 - IINA allows DanDanPlay, `127.0.0.1`, `localhost` and `::1` by default. For another host, quit IINA and find this plugin’s `Info.json` under `~/Library/Application Support/com.colliderli.iina/plugins/`. Add just the hostname or IP (e.g. `danmu.example.com`) to the `allowedDomains` array and restart IINA. For IPv6, use brackets in the URL (e.g. `http://[::1]:9321`) and omit them in the list (e.g. `::1`). You may need to repeat this after updating the plugin. Use HTTPS for remote servers.
 
 #### Danmaku Style

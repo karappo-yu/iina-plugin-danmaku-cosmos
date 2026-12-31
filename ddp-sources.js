@@ -1,21 +1,35 @@
 // Shared by the IINA preferences WebView and the JavaScriptCore player.
 const DdpSources = (() => {
-  function rows(saved) {
-    if (!Array.isArray(saved)) return [{official: true, enabled: true}];
+  function rows(saved, assignId) {
+    if (!Array.isArray(saved)) return [{id: 'official', official: true, enabled: true}];
+    // Reserve explicit IDs first, including those on later and disabled rows.
+    const reserved = new Set(saved.map(row => row?.id));
+    const used = new Set();
     let hasOfficial = false;
     const result = [];
-    for (const row of saved) {
+    for (const [index, row] of saved.entries()) {
       if (!row || typeof row !== 'object') continue;
       const enabled = row.enabled === true;
       if (row.official === true) {
-        if (!hasOfficial) result.push({official: true, enabled});
+        if (!hasOfficial) result.push({id: 'official', official: true, enabled});
         hasOfficial = true;
       } else {
-        result.push({enabled, useHash: row.useHash === true, name: typeof row.name === 'string' ? row.name : '',
+        let id = row.id;
+        if (typeof id !== 'string' || !/^(legacy|custom)-[a-z0-9-]+$/.test(id) || used.has(id)) {
+          // Until preferences are opened, both runtimes must derive the same
+          // unique legacy reference. The first explicit occurrence wins.
+          const base = 'legacy-' + index;
+          id = base;
+          let suffix = 0;
+          while (reserved.has(id) || used.has(id)) id = base + '-' + (++suffix);
+          if (assignId) id = assignId(id, reserved, used);
+        }
+        used.add(id);
+        result.push({id, enabled, useHash: row.useHash === true, name: typeof row.name === 'string' ? row.name : '',
           url: typeof row.url === 'string' ? row.url : ''});
       }
     }
-    if (!hasOfficial) result.push({official: true, enabled: false});
+    if (!hasOfficial) result.push({id: 'official', official: true, enabled: false});
     return result;
   }
 
@@ -45,24 +59,74 @@ const DdpSources = (() => {
     return protocol + '://' + host + (port && port !== defaultPort ? ':' + port : '') + path;
   }
 
-  function enabled(saved, customLabel) {
+  function enabledRows(saved, customLabel) {
     const sources = [];
-    const seen = new Set();
     let number = 0;
     for (const row of rows(saved)) {
       if (!row.official) number++;
       if (!row.enabled) continue;
       const baseUrl = row.official ? null : normalizeUrl(row.url);
-      if (seen.has(baseUrl)) continue;
-      seen.add(baseUrl);
+      if (baseUrl === '') continue;
       const name = row.official ? 'DanDanPlay' : row.name.trim() || customLabel + ' ' + number;
-      sources.push({baseUrl, name, useHash: row.official === true || row.useHash});
+      sources.push({id: row.id, baseUrl, name});
     }
-    // A blank row while editing must not interfere with other lookups.
-    return sources.length > 1 ? sources.filter(source => source.baseUrl !== '') : sources;
+    return sources;
   }
 
-  return {rows, normalizeUrl, enabled};
+  // Queries spanning all servers use the first enabled row's label.
+  function uniqueEndpoints(sources) {
+    const seen = new Set();
+    return sources.filter(source => {
+      if (seen.has(source.baseUrl)) return false;
+      seen.add(source.baseUrl);
+      return true;
+    });
+  }
+
+  // Resolve by row ID first. When two enabled rows share a URL, the earlier
+  // step wins for this method only. Keep both row references editable.
+  function stepOwners(steps, sources) {
+    const owners = {hash: new Map(), filename: new Map()};
+    for (const step of steps) {
+      if (step.kind === 'local') continue;
+      const used = owners[step.kind];
+      for (const {id, baseUrl} of sources) {
+        if ((step.source === 'all' || step.source === id) && !used.has(baseUrl)) used.set(baseUrl, step);
+      }
+    }
+    return owners;
+  }
+
+  // A missing array means the pre-list preferences are still in use. An
+  // explicit empty array is intentional and must survive every reload.
+  function loadOrder(saved, servers, autoNetwork, picker) {
+    if (!Array.isArray(saved)) {
+      const steps = [];
+      if (autoNetwork === true) {
+        for (const row of rows(servers)) {
+          if (row.enabled && (row.official || row.useHash)) steps.push({kind: 'hash', source: row.id});
+        }
+        if (picker === true) steps.push({kind: 'filename', source: 'all'});
+      }
+      steps.push({kind: 'local'});
+      return steps;
+    }
+    const steps = [];
+    const seen = new Set();
+    for (const step of saved) {
+      if (!step) continue;
+      const {kind, source} = step;
+      const network = kind === 'filename' || (kind === 'hash' && source !== 'all');
+      if (kind !== 'local' && (!network || typeof source !== 'string')) continue;
+      const key = kind === 'local' ? kind : kind + ':' + source;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      steps.push(kind === 'local' ? {kind} : {kind, source});
+    }
+    return steps;
+  }
+
+  return {rows, normalizeUrl, enabledRows, uniqueEndpoints, stepOwners, loadOrder};
 })();
 
 if (typeof module !== 'undefined') module.exports = DdpSources;

@@ -770,10 +770,6 @@ input[type="color"]::-webkit-color-swatch {
   display: none;
 }
 
-#ddp-auto-network-row[hidden] + .toggle-row {
-  border-top: none;
-}
-
 .network-progress:not([hidden]) {
   display: flex;
   align-items: center;

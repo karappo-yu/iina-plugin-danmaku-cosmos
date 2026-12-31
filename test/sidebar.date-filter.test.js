@@ -901,10 +901,13 @@ test('sidebar visibility pauses and resumes watching only on the filter tab', ()
     h.tabs.find(tab => tab.dataset.tab === name).fire('click');
     h.messages.length = 0;
     h.document.visibilityState = 'hidden'; h.document.fire('visibilitychange');
+    assert.equal(h.messages.shift().data.visible, false);
     assert.deepEqual(h.messages.map(m => [m.name, m.data && m.data.watch]),
       name === 'filter' ? [['danmaku-browser-watch', false]] : [], name);
     h.messages.length = 0;
     h.document.visibilityState = 'visible'; h.document.fire('visibilitychange');
+    assert.equal(h.messages[0].name, 'sidebar-visibility');
+    assert.equal(h.messages.shift().data.visible, true);
     assert.deepEqual(h.messages.map(m => [m.name, m.data && m.data.watch]),
       name === 'filter' ? [['danmaku-browser-request', undefined], ['danmaku-browser-watch', true]] : [], name);
   }
@@ -1054,10 +1057,10 @@ test('search progress ends on error or reset and ignores stale messages', () => 
 test('disabling all sources hides the network controls and leaves local add available', () => {
   const h = createSidebar();
   const get = id => h.elements.get(id);
-  const controls = ['dandanplay-search-btn', 'dandanplay-match-btn', 'dandanplay-section', 'ddp-auto-network-row'].map(get);
+  const controls = ['dandanplay-search-btn', 'dandanplay-match-btn', 'dandanplay-section'].map(get);
   assert.ok(controls.every(node => node.hidden));
   const status = (hasSources, status = 'idle') =>
-    h.emit('dandanplay-status', {hasSources, status, sourceName: '美剧', autoNetwork: true});
+    h.emit('dandanplay-status', {hasSources, status, sourceName: '美剧'});
   status(true, 'matching');
   assert.ok(controls.every(node => !node.hidden));
   const progress = get('dandanplay-match-progress');
@@ -1079,6 +1082,6 @@ test('disabling all sources hides the network controls and leaves local add avai
   assert.equal(h.messages.at(-1).name, 'danmaku-file-add');
   status(true);
   assert.ok(controls.every(node => !node.hidden));
-  assert.equal(get('ddp-auto-network').checked, true);
+  assert.equal(get('ddp-auto-network'), undefined);
   assert.ok(!h.messages.some(m => m.name === 'dandanplay-set-auto-network'));
 });

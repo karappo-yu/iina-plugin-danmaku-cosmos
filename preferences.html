@@ -6,38 +6,43 @@
   <style>
     header, .line { display: flex; align-items: center; gap: 6px; }
     header { justify-content: space-between; }
-    #sources { height: 186px; overflow-y: auto; margin: 8px 0; border: 1px solid #8885; border-radius: 6px; }
+    .list { max-height: 186px; overflow-y: auto; margin: 8px 0; border: 1px solid #8885; border-radius: 6px; }
     .source { padding: 7px 8px; }
     .source + .source { border-top: 1px solid #8884; }
     .name { min-width: 0; flex: 1; }
     button, input { font: inherit; margin: 0; }
     button { min-width: 24px; }
     input:not([type=checkbox]) { padding: 2px 4px; }
-    input[type=url] { box-sizing: border-box; margin: 5px 0 0 20px; width: calc(100% - 20px); }
-    .hash { margin: 6px 0 0 20px; width: fit-content; }
+    input[type=url] { min-width: 0; flex: 2; }
+    select { font: inherit; min-width: 0; max-width: 100%; }
+    .controls { margin: 6px 0 16px; flex-wrap: wrap; }
+    #filenameNotice { flex: 0 0 100%; margin: 0; }
+    #kind { flex: 1; width: 0; }
+    #steps select { width: clamp(10em, 36%, 16em); max-width: 42%; text-overflow: ellipsis; }
+    #steps .name { overflow-wrap: anywhere; }
+    @media (max-width: 400px) {
+      #steps .line { gap: 3px; }
+      #steps button { min-width: 22px; padding-inline: 3px; }
+      #steps select { font-size: 12px; }
+    }
+    .source p { margin-bottom: 0; }
+    .empty { padding: 9px; text-align: center; }
     input[aria-invalid=true] { outline: 1px solid #d86228; }
     p.small { margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
-    #network-toggles { margin: 8px 0; }
-    .toggle + .toggle { margin-top: 8px; }
-    .toggle p.small { margin: 3px 0 0 22px; }
-    .order { font-variant-numeric: tabular-nums; }
   </style>
   <script src="ddp-sources.js"></script>
 </head>
 <body>
-  <header><strong id="heading"></strong><button id="add" disabled></button></header>
+  <header><strong id="loading"></strong><button id="reset" disabled></button></header>
   <p class="small" id="priority"></p>
-  <div id="network-toggles">
-    <div class="toggle">
-      <label class="line" for="dandanplay-auto-network"><input type="checkbox" id="dandanplay-auto-network"><span id="dandanplay-auto-network-label"></span></label>
-      <p class="small" id="dandanplay-auto-network-hint"></p>
-    </div>
-    <div class="toggle">
-      <label class="line" for="dandanplay-match-picker"><input type="checkbox" id="dandanplay-match-picker"><span id="dandanplay-match-picker-label"></span></label>
-      <p class="small" id="dandanplay-match-picker-hint"></p>
-    </div>
+  <div class="list" id="steps" role="group" aria-labelledby="loading"></div>
+  <div class="line controls">
+    <select id="kind" disabled></select><button id="insert" disabled></button>
+    <p class="small" id="filenameNotice" role="status" hidden></p>
   </div>
-  <div id="sources" role="group" aria-labelledby="heading"></div>
+  <header><strong id="heading"></strong><button id="add" disabled></button></header>
+  <p class="small" id="manual"></p>
+  <div class="list" id="sources" role="group" aria-labelledby="heading"></div>
   <p class="small" id="example"></p>
   <p class="small secondary" id="access"></p>
   <script>
@@ -45,40 +50,49 @@
       const translations = {
         en: {
           heading: 'Online danmaku sources', add: 'Add server',
-          priority: 'Matching tries checked sources from top to bottom. Search includes all checked sources.',
-          autoNetwork: 'Auto-load network danmaku',
-          autoNetworkHint: 'Match and load online danmaku when a video opens. When off, local danmaku loads by default and manual matching still works.',
-          matchPicker: 'Open episode picker when auto-match has no exact result',
-          matchPickerHint: 'When off, filename candidates stay in the sidebar for manual selection and local comments are loaded automatically.',
+          loading: 'Automatic loading', insert: 'Add step', reset: 'Restore default',
+          used: 'Already added', duplicate: 'Duplicate, skipped', noSource: 'No sources', remaining: 'Remaining enabled sources',
+          priority: 'Try each step in order. Stop on success. Skip unavailable sources and continue after failure or cancellation.',
+          filenameNotice: 'With online filename matching, IINA may look up every video you open. If it finds matches, the episode picker opens even for videos that don’t need danmaku.',
+          local: 'Local filename or episode', hash: 'Online hash match', filename: 'Online filename match · choose episode',
+          empty: 'Automatic loading is off. Manual loading is still available.', all: 'All enabled sources',
+          manual: 'Manual match and search use enabled sources.', unavailable: 'Unavailable',
+          warning: 'Only use servers that verify fileHash. Use filename matching for danmu_api.',
+          source: 'Source', kind: 'Loading method',
           official: 'DanDanPlay (official)', custom: 'Custom', enable: 'Enable', up: 'Move up', down: 'Move down',
           remove: 'Remove', url: 'Server URL', invalid: 'Enter a valid HTTP or HTTPS URL.',
-          hash: 'Enable hash matching (requires server support). Leave off for danmu_api. It ignores fileHash and may skip episode confirmation.',
           example: 'Enter a DanDanPlay v2 URL with a token path if needed. /api/v2 is optional. Click Done to save before quitting IINA.',
           access: '127.0.0.1, localhost and ::1 are allowed. Add other hosts to allowedDomains in Info.json and restart IINA. Omit brackets around IPv6 addresses in this list.'
         },
         zh: {
           heading: '网络弹幕源', add: '添加自定义源',
-          priority: '按从上到下的顺序匹配，手动搜索会查询所有已勾选的源。',
-          autoNetwork: '自动加载网络弹幕',
-          autoNetworkHint: '打开视频时自动匹配并加载网络弹幕。关闭后默认加载本地弹幕，仍可手动匹配。',
-          matchPicker: '自动匹配无精确结果时弹出选集窗口',
-          matchPickerHint: '关闭后，文件名候选会保留在侧边栏供手动选择，并自动加载本地弹幕。',
+          loading: '弹幕自动加载', insert: '添加方式', reset: '恢复默认',
+          used: '已添加', duplicate: '重复，已跳过', noSource: '暂无可用源', remaining: '其余已启用的源',
+          priority: '从上到下依次尝试，成功后停止。失败、取消选集或源不可用时继续下一项。',
+          filenameNotice: '添加「网络文件名匹配」后，IINA 每次打开视频都可能联网匹配。即使视频不需要弹幕，找到候选时也会弹出选集窗口。',
+          local: '本地文件名匹配（含集数）', hash: '网络 Hash 匹配', filename: '网络文件名匹配（弹窗选集）',
+          empty: '自动加载已关闭，仍可手动加载。', all: '全部已启用的源',
+          manual: '侧边栏的手动匹配和搜索使用已启用的源。', unavailable: '不可用',
+          warning: '仅选择会校验 fileHash 的服务器。danmu_api 请使用文件名匹配。',
+          source: '弹幕源', kind: '加载方式',
           official: '弹弹play 官方', custom: '自定义源', enable: '启用', up: '上移', down: '下移',
           remove: '删除', url: '服务器地址', invalid: '请填写有效的 HTTP 或 HTTPS 地址。',
-          hash: '启用 Hash 匹配（需服务端支持）。danmu_api 不校验 fileHash，勾选后可能跳过选集确认。',
           example: '填写兼容弹弹play v2 的地址，可含 Token 路径，末尾的 /api/v2 可省略。退出 IINA 前请点「完成」保存。',
           access: '已允许 127.0.0.1、localhost 和 ::1。其他主机请加入 Info.json 的 allowedDomains 后重启 IINA。列表中的 IPv6 地址不加方括号。'
         },
         ja: {
           heading: 'オンラインコメントの取得先', add: '取得先を追加',
-          priority: 'チェックした取得先を上から順に照合します。手動検索ではチェックしたすべての取得先を検索します。',
-          autoNetwork: 'ネットワークコメントを自動読み込み',
-          autoNetworkHint: '動画を開いたときにオンラインコメントを自動で照合して読み込みます。オフにするとローカルのコメントを読み込み、手動照合も使えます。',
-          matchPicker: '自動照合で完全一致しないときにエピソード選択を開く',
-          matchPickerHint: 'オフにすると、ファイル名の候補はサイドバーに残って手動で選べ、ローカルのコメントが自動で読み込まれます。',
+          loading: 'コメントの自動読み込み', insert: '追加', reset: '初期設定に戻す',
+          used: '追加済み', duplicate: '重複のためスキップ', noSource: '取得先なし', remaining: '残りの有効な取得先',
+          priority: '上から順に試し、読み込めたら終了します。失敗、選択のキャンセル、取得先が無効の場合は次に進みます。',
+          filenameNotice: '「オンラインのファイル名照合」を追加すると、IINA で動画を開くたびに照合が行われる場合があります。コメントが不要な動画でも、候補が見つかると話数の選択画面が開きます。',
+          local: 'ローカルのファイル名・話数', hash: 'オンラインのハッシュ照合', filename: 'オンラインのファイル名照合（話数を選択）',
+          empty: '自動読み込みはオフです。手動で読み込めます。', all: '有効な取得先すべて',
+          manual: '手動照合と検索は有効な取得先を使います。', unavailable: '利用不可',
+          warning: 'fileHash を検証するサーバーのみ選択してください。danmu_api にはファイル名照合を使ってください。',
+          source: '取得先', kind: '読み込み方法',
           official: 'DanDanPlay 公式', custom: 'カスタム', enable: '有効にする', up: '上へ', down: '下へ',
           remove: '削除', url: 'サーバーの URL', invalid: '有効な HTTP または HTTPS の URL を入力してください。',
-          hash: 'ハッシュ照合を有効にする（対応サーバーのみ）。danmu_api は fileHash を照合しないため、有効にすると確認なしで読み込む場合があります。',
           example: 'DanDanPlay v2 互換の URL に必要なトークンを含めてください。末尾の /api/v2 は省略できます。IINA の終了前に「完了」で保存してください。',
           access: '127.0.0.1、localhost、::1 は許可済みです。他のホストは Info.json の allowedDomains に追加し、IINA を再起動してください。このリストでは IPv6 アドレスの角括弧を外します。'
         }
@@ -86,26 +100,185 @@
       const lang = navigator.language.split('-')[0];
       const labels = translations[lang] || translations.en;
       if (translations[lang]) document.documentElement.lang = lang;
-      const textKeys = {
-        heading: 'heading', add: 'add', priority: 'priority', example: 'example', access: 'access',
-        'dandanplay-auto-network-label': 'autoNetwork',
-        'dandanplay-auto-network-hint': 'autoNetworkHint',
-        'dandanplay-match-picker-label': 'matchPicker',
-        'dandanplay-match-picker-hint': 'matchPickerHint'
-      };
-      for (const [id, key] of Object.entries(textKeys)) {
-        document.getElementById(id).textContent = labels[key];
+      const el = id => document.getElementById(id);
+      for (const id of ['loading', 'priority', 'filenameNotice', 'insert', 'reset', 'heading', 'add', 'manual', 'example', 'access']) {
+        el(id).textContent = labels[id];
       }
-
-      const list = document.getElementById('sources');
-      const add = document.getElementById('add');
+      const list = el('sources');
       const prefs = window.iina.preferences;
-      const key = 'dandanplaySources';
-      let rows;
-      function save() {
-        // Send an array so IINA serializes names and token paths as JSON.
-        prefs.set(key, rows);
+      let rows, steps, sources, owners;
+      const kind = el('kind');
+      const insert = el('insert');
+      function saveOrder() {
+        prefs.set('danmakuLoadOrder', steps);
       }
+      function save() {
+        prefs.set('dandanplaySources', rows);
+        renderSteps();
+      }
+      function button(line, index, action, symbol, disabled, handler) {
+        const control = document.createElement('button');
+        control.className = action;
+        control.textContent = symbol;
+        control.title = labels[action];
+        control.setAttribute('aria-label', labels[action] + ' ' + (index + 1));
+        control.disabled = disabled;
+        control.onclick = handler;
+        line.append(control);
+      }
+      function option(select, value, text, disabled = false) {
+        const item = document.createElement('option');
+        item.value = value;
+        item.textContent = text;
+        item.disabled = disabled;
+        select.append(item);
+      }
+      function updateSteps(index, action) {
+        saveOrder();
+        renderSteps();
+        const row = el('steps').children[index];
+        row?.scrollIntoView({block: 'nearest'});
+        if (!action) return;
+        // At either end, put focus on the opposite direction, never a
+        // disabled button. After the last deletion return to the method menu.
+        const target = row?.querySelector('.' + action);
+        const fallback = action === 'up' ? '.down' : '.up';
+        (target?.disabled ? row.querySelector(fallback) : target || el('kind')).focus();
+      }
+      function nextStep(method) {
+        if (method === 'local') return steps.some(s => s.kind === method) ? null : {kind: method};
+        if (!owners[method]) return null;
+        const free = sources.filter(s => !owners[method].has(s.baseUrl));
+        if (!free.length) return null;
+        if (method === 'filename' && !steps.some(s => s.kind === method)) return {kind: method, source: 'all'};
+        const source = free.find(s => s.id === 'official') || free[0];
+        return {kind: method, source: source.id};
+      }
+      function updateAddButton() {
+        el('filenameNotice').hidden = kind.value !== 'filename' && !steps.some(step => step.kind === 'filename');
+        insert.disabled = !nextStep(kind.value);
+        insert.textContent = !insert.disabled ? labels.insert :
+          kind.value !== 'local' && !sources.length ? labels.noSource : labels.used;
+      }
+      function updateChoices() {
+        owners = DdpSources.stepOwners(steps, sources);
+        const byId = new Map(sources.map(s => [s.id, s]));
+        const filenameOwners = new Set(owners.filename.values());
+        // Update the existing menus in place to preserve WebKit keyboard focus.
+        steps.forEach((step, index) => {
+          if (step.kind === 'local') return;
+          const select = el('steps').children[index].querySelector('select');
+          for (const item of select.children) {
+            const current = item.value === step.source;
+            let name;
+            if (item.value === 'all') {
+              // Older lists may already have a specific server before “all”.
+              const hasEarlierSource = current && Array.from(filenameOwners).some(owner => owner !== step);
+              name = hasEarlierSource ? labels.remaining : labels.all;
+              item.disabled = current ? sources.length > 0 && !filenameOwners.has(step) :
+                steps.some(s => s.kind === 'filename' && s !== step);
+            } else {
+              const source = byId.get(item.value);
+              if (!source) continue; // Disabled or missing row.
+              name = source.id === 'official' ? labels.official : source.name;
+              const owner = owners[step.kind].get(source.baseUrl);
+              item.disabled = !!owner && owner !== step;
+            }
+            const suffix = current ? labels.duplicate : labels.used;
+            item.textContent = item.disabled ? name + ' (' + suffix + ')' : name;
+          }
+          select.value = step.source;
+        });
+        for (const item of kind.children) item.disabled = !nextStep(item.value);
+        updateAddButton();
+      }
+      function sourceSelect(step, index, warning) {
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', labels.source + ' ' + (index + 1));
+        if (step.kind === 'filename') option(select, 'all', labels.all);
+        for (const source of sources) option(select, source.id, source.name);
+        if (step.source !== 'all' && !sources.some(s => s.id === step.source)) {
+          const row = rows.find(r => r.id === step.source);
+          const name = row?.official ? labels.official : row?.name?.trim() || labels.custom;
+          option(select, step.source, name + ' (' + labels.unavailable + ')', true);
+        }
+        function updateWarning() {
+          if (warning) warning.hidden = step.source === 'official';
+        }
+        updateWarning();
+        select.onchange = () => {
+          const selected = Array.from(select.children).find(item => item.value === select.value);
+          if (!selected || selected.disabled) {
+            select.value = step.source;
+            return;
+          }
+          step.source = select.value;
+          saveOrder();
+          updateWarning();
+          updateChoices();
+        };
+        return select;
+      }
+      function renderSteps() {
+        const group = el('steps');
+        group.textContent = '';
+        sources = DdpSources.enabledRows(rows, labels.custom);
+        if (!steps.length) {
+          const empty = document.createElement('div');
+          empty.className = 'empty secondary';
+          empty.textContent = labels.empty;
+          group.append(empty);
+        }
+        steps.forEach((step, index) => {
+          const container = document.createElement('div');
+          container.className = 'source';
+          group.append(container);
+          const line = document.createElement('div');
+          line.className = 'line';
+          const title = document.createElement('span');
+          title.className = 'name';
+          title.textContent = (index + 1) + '. ' + labels[step.kind];
+          line.append(title);
+          container.append(line);
+          if (step.kind !== 'local') {
+            let warning;
+            if (step.kind === 'hash') {
+              warning = document.createElement('p');
+              warning.className = 'small';
+              warning.textContent = labels.warning;
+              container.append(warning);
+            }
+            line.append(sourceSelect(step, index, warning));
+          }
+          function move(to) {
+            steps.splice(index, 1);
+            steps.splice(to, 0, step);
+            updateSteps(to, to < index ? 'up' : 'down');
+          }
+          button(line, index, 'up', '↑', index === 0, () => move(index - 1));
+          button(line, index, 'down', '↓', index === steps.length - 1, () => move(index + 1));
+          button(line, index, 'remove', '−', false, () => {
+            steps.splice(index, 1);
+            updateSteps(Math.min(index, steps.length - 1), 'remove');
+          });
+        });
+        updateChoices();
+      }
+      kind.setAttribute('aria-label', labels.kind);
+      for (const key of ['local', 'hash', 'filename']) option(kind, key, labels[key]);
+      kind.onchange = updateAddButton;
+      insert.onclick = () => {
+        const step = nextStep(kind.value);
+        if (!step) return;
+        const focused = document.activeElement === insert;
+        steps.push(step);
+        updateSteps(steps.length - 1);
+        if (focused && insert.disabled) kind.focus();
+      };
+      el('reset').onclick = () => {
+        steps = [{kind: 'local'}];
+        updateSteps(0);
+      };
       function render(focusIndex) {
         list.textContent = '';
         let number = 0;
@@ -116,17 +289,15 @@
           line.className = 'line';
           container.append(line);
           list.append(container);
-          const order = document.createElement('span');
-          order.className = 'order small secondary';
-          order.textContent = index + 1;
           const enabled = document.createElement('input');
           enabled.type = 'checkbox';
           enabled.checked = row.enabled;
           enabled.setAttribute('aria-label', labels.enable + ' ' + (index + 1));
           enabled.onchange = () => { row.enabled = enabled.checked; save(); };
-          line.append(enabled, order);
+          line.append(enabled);
           const name = document.createElement(row.official ? 'span' : 'input');
           name.className = 'name';
+          line.append(name);
           if (row.official) {
             name.textContent = labels.official;
           } else {
@@ -149,36 +320,12 @@
             };
             validate();
             url.oninput = () => { row.url = url.value.trim(); validate(); save(); };
-            const label = document.createElement('label');
-            label.className = 'line hash small';
-            const hash = document.createElement('input');
-            hash.type = 'checkbox';
-            hash.checked = row.useHash === true;
-            hash.onchange = () => { row.useHash = hash.checked; save(); };
-            label.append(hash, labels.hash);
-            container.append(url, label);
+            line.append(url);
           }
-          line.append(name);
-          function button(action, symbol, disabled, handler) {
-            const control = document.createElement('button');
-            control.className = action;
-            control.textContent = symbol;
-            control.title = labels[action];
-            control.setAttribute('aria-label', labels[action] + ' ' + (index + 1));
-            control.disabled = disabled;
-            control.onclick = handler;
-            line.append(control);
-          }
-          function move(to) {
+          if (!row.official) button(line, index, 'remove', '−', false, () => {
             rows.splice(index, 1);
-            rows.splice(to, 0, row);
-            save();
-            render(to);
-          }
-          button('up', '↑', index === 0, () => move(index - 1));
-          button('down', '↓', index === rows.length - 1, () => move(index + 1));
-          if (!row.official) button('remove', '−', false, () => {
-            rows.splice(index, 1);
+            steps = steps.filter(step => step.source !== row.id);
+            saveOrder();
             save();
             render(Math.min(index, rows.length - 1));
           });
@@ -186,41 +333,47 @@
         if (focusIndex !== undefined) list.children[focusIndex].scrollIntoView({block: 'nearest'});
       }
 
-      add.onclick = () => {
-        rows.push({enabled: true, useHash: false, name: '', url: ''});
+      function customId() {
+        return 'custom-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+      }
+      el('add').onclick = () => {
+        const id = customId();
+        rows.push({id, enabled: true, name: '', url: ''});
         save();
         render(rows.length - 1);
         list.lastElementChild.querySelector('input[type=url]').focus();
       };
-      function bindToggle(id, preference) {
-        const checkbox = document.getElementById(id);
-        let revision = 0;
-        checkbox.onchange = () => {
-          revision += 1;
-          prefs.set(preference, checkbox.checked);
-        };
-        return () => {
-          const request = ++revision;
-          prefs.get(preference, value => {
-            if (request === revision) checkbox.checked = value === true || value === 1;
-          });
-        };
-      }
-      const refreshAutoNetwork = bindToggle('dandanplay-auto-network', 'dandanplayAutoNetwork');
-      const refreshMatchPicker = bindToggle('dandanplay-match-picker', 'dandanplayMatchPicker');
-      function refreshToggles() {
-        refreshAutoNetwork();
-        refreshMatchPicker();
-      }
-      refreshToggles();
-      window.addEventListener('focus', refreshToggles);
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) refreshToggles();
-      });
-      prefs.get(key, saved => {
-        rows = DdpSources.rows(saved);
+      const keys = ['danmakuLoadOrder', 'dandanplaySources', 'dandanplayAutoNetwork', 'dandanplayMatchPicker'];
+      const initial = {};
+      for (const key of keys) prefs.get(key, value => {
+        initial[key] = value;
+        if (Object.keys(initial).length !== keys.length) return;
+        // Persist source identities alongside the order. A later import
+        // without IDs must not inherit an old step by its array position.
+        const assigned = new Map();
+        rows = DdpSources.rows(initial.dandanplaySources, (legacy, reserved, used) => {
+          let id = customId();
+          while (reserved.has(id) || used.has(id)) id += '-1';
+          assigned.set(legacy, id);
+          return id;
+        });
+        const yes = value => value === true || value === 1;
+        steps = DdpSources.loadOrder(initial.danmakuLoadOrder, rows,
+          yes(initial.dandanplayAutoNetwork), yes(initial.dandanplayMatchPicker));
+        if (assigned.size) {
+          for (const step of steps) {
+            if (assigned.has(step.source)) step.source = assigned.get(step.source);
+          }
+          prefs.set('dandanplaySources', rows);
+        }
+        if (assigned.size || !Array.isArray(initial.danmakuLoadOrder) ||
+            initial.danmakuLoadOrder.length !== steps.length) saveOrder();
+        renderSteps();
+        const first = Array.from(kind.children).find(item => !item.disabled);
+        kind.value = first ? first.value : 'hash';
+        updateAddButton();
         render();
-        add.disabled = false;
+        for (const id of ['kind', 'reset', 'add']) el(id).disabled = false;
       });
     })();
   </script>

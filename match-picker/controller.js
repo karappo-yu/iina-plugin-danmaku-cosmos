@@ -14,10 +14,12 @@ function createMatchPicker({win, post, lang, title, getAppearance, setTimeout, c
     setTimeout(callback, 0);
   }
 
-  function close() {
+  function finish(choice) {
     if (!session) return;
     const previous = session;
     session = null;
+    // Settle even if the player cancels before the main loop opens the window.
+    previous.resolve(choice);
     if (!previous.opened) return;
     onMain(() => {
       if (previous.timer !== undefined) clearTimeout(previous.timer);
@@ -25,11 +27,12 @@ function createMatchPicker({win, post, lang, title, getAppearance, setTimeout, c
     });
   }
 
+  function close() {
+    finish({cancelled: true});
+  }
+
   function skip() {
-    const current = session;
-    if (!current) return;
-    close();
-    current.onSkip();
+    finish(null);
   }
 
   function currentRequest(current) {
@@ -149,8 +152,7 @@ function createMatchPicker({win, post, lang, title, getAppearance, setTimeout, c
       match = Object.assign({sourceId: anime.sourceId, animeTitle: anime.animeTitle}, episode);
     }
     if (!match) return;
-    close();
-    current.onChoose(match, data.episodeIndex === undefined ? 'filename' : 'search');
+    finish({match, matchType: data.episodeIndex === undefined ? 'filename' : 'search'});
   }
 
   function open(current) {
@@ -171,12 +173,13 @@ function createMatchPicker({win, post, lang, title, getAppearance, setTimeout, c
   }
 
   function show(options) {
-    if (!win || typeof win.isOpen !== 'function') return false;
+    if (!win || typeof win.isOpen !== 'function') return Promise.resolve(null);
     close();
-    const current = Object.assign({id: ++revision, pending: new Set(), errors: {}, animes: [], opened: false}, options);
-    session = current;
-    onMain(() => open(current));
-    return true;
+    return new Promise(resolve => {
+      const current = Object.assign({id: ++revision, pending: new Set(), errors: {}, animes: [], opened: false}, options, {resolve});
+      session = current;
+      onMain(() => open(current));
+    });
   }
 
   return {show, close, isActive: () => !!session};
