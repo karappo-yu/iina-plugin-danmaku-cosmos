@@ -168,6 +168,10 @@ test('custom source references survive edits and never expose token paths in the
   els.add.onclick();
   const row = els.sources.lastElementChild;
   const url = row.querySelector('input[type=url]');
+  const controls = row.firstChild.children;
+  assert.deepEqual(controls.map(input => input.type || input.className), ['checkbox', 'name', 'url', 'remove']);
+  controls[1].value = 'danmu_api';
+  controls[1].oninput();
   assert.equal(document.activeElement, url);
   assert.ok(url.validationMessage);
   url.value = 'http://[::1]:9321/MyToken';
@@ -177,6 +181,7 @@ test('custom source references survive edits and never expose token paths in the
   const id = store.values.dandanplaySources[1].id;
   const select = els.steps.lastElementChild.firstChild.children[1];
   assert.equal(select.children[1].value, id);
+  assert.equal(select.children[1].textContent, 'danmu_api');
   select.value = id;
   select.onchange();
   assert.match(els.steps.lastElementChild.lastElementChild.textContent, /danmu_api/);
