@@ -1,21 +1,25 @@
 // Shared by the IINA preferences WebView and the JavaScriptCore player.
 const DdpSources = (() => {
   function rows(saved) {
-    if (!Array.isArray(saved)) return [{official: true, enabled: true}];
+    if (!Array.isArray(saved)) return [{id: 'official', official: true, enabled: true}];
     let hasOfficial = false;
     const result = [];
-    for (const row of saved) {
+    for (const [index, row] of saved.entries()) {
       if (!row || typeof row !== 'object') continue;
       const enabled = row.enabled === true;
       if (row.official === true) {
-        if (!hasOfficial) result.push({official: true, enabled});
+        if (!hasOfficial) result.push({id: 'official', official: true, enabled});
         hasOfficial = true;
       } else {
-        result.push({enabled, useHash: row.useHash === true, name: typeof row.name === 'string' ? row.name : '',
+        // Freeze the identities of legacy rows on the first settings edit. Never
+        // copy a URL (which can include a token) into the load order.
+        const id = typeof row.id === 'string' && /^(legacy|custom)-[a-z0-9-]+$/.test(row.id)
+          ? row.id : 'legacy-' + index;
+        result.push({id, enabled, useHash: row.useHash === true, name: typeof row.name === 'string' ? row.name : '',
           url: typeof row.url === 'string' ? row.url : ''});
       }
     }
-    if (!hasOfficial) result.push({official: true, enabled: false});
+    if (!hasOfficial) result.push({id: 'official', official: true, enabled: false});
     return result;
   }
 
@@ -56,13 +60,39 @@ const DdpSources = (() => {
       if (seen.has(baseUrl)) continue;
       seen.add(baseUrl);
       const name = row.official ? 'DanDanPlay' : row.name.trim() || customLabel + ' ' + number;
-      sources.push({baseUrl, name, useHash: row.official === true || row.useHash});
+      sources.push({id: row.id, baseUrl, name});
     }
     // A blank row while editing must not interfere with other lookups.
     return sources.length > 1 ? sources.filter(source => source.baseUrl !== '') : sources;
   }
 
-  return {rows, normalizeUrl, enabled};
+  // A missing array means the pre-list preferences are still in use. An
+  // explicit empty array is intentional and must survive every reload.
+  function loadOrder(saved, servers, autoNetwork, picker) {
+    if (!Array.isArray(saved)) {
+      const steps = [];
+      if (autoNetwork === true) {
+        for (const row of rows(servers)) {
+          if (row.enabled && (row.official || row.useHash)) steps.push({kind: 'hash', source: row.id});
+        }
+        if (picker === true) steps.push({kind: 'filename', source: 'all'});
+      }
+      steps.push({kind: 'local'});
+      return steps;
+    }
+    const steps = [];
+    for (const step of saved) {
+      if (!step) continue;
+      const {kind, source} = step;
+      if (kind === 'local') steps.push({kind});
+      else if (typeof source === 'string' && (kind === 'filename' || (kind === 'hash' && source !== 'all'))) {
+        steps.push({kind, source});
+      }
+    }
+    return steps;
+  }
+
+  return {rows, normalizeUrl, enabled, loadOrder};
 })();
 
 if (typeof module !== 'undefined') module.exports = DdpSources;

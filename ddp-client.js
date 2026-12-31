@@ -230,7 +230,7 @@ function createDdpClient(deps) {
     }
   }
 
-  function saveVideoCache(videoPath, episodeId, animeTitle, episodeTitle, comments, cachedAt, baseUrl) {
+  function saveVideoCache(videoPath, episodeId, animeTitle, episodeTitle, comments, cachedAt, baseUrl, matchType) {
     const cacheFile = ddpCacheFile(videoPath, baseUrl);
     if (!cacheFile || !episodeId) return Promise.resolve(false);
     let content = JSON.stringify({
@@ -240,6 +240,7 @@ function createDdpClient(deps) {
       episodeTitle: episodeTitle || '',
       cachedAt: cachedAt === undefined ? Date.now() : cachedAt,
       schemaVersion: 2,
+      matchType,
       comments: comments && comments.sourceType ? comments.comments : comments || []
     });
     cacheWriteQueue = cacheWriteQueue.then(ensureCacheDir).then(function (dir) {

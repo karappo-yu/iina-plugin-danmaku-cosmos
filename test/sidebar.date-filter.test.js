@@ -1054,10 +1054,10 @@ test('search progress ends on error or reset and ignores stale messages', () => 
 test('disabling all sources hides the network controls and leaves local add available', () => {
   const h = createSidebar();
   const get = id => h.elements.get(id);
-  const controls = ['dandanplay-search-btn', 'dandanplay-match-btn', 'dandanplay-section', 'ddp-auto-network-row'].map(get);
+  const controls = ['dandanplay-search-btn', 'dandanplay-match-btn', 'dandanplay-section'].map(get);
   assert.ok(controls.every(node => node.hidden));
   const status = (hasSources, status = 'idle') =>
-    h.emit('dandanplay-status', {hasSources, status, sourceName: '美剧', autoNetwork: true});
+    h.emit('dandanplay-status', {hasSources, status, sourceName: '美剧'});
   status(true, 'matching');
   assert.ok(controls.every(node => !node.hidden));
   const progress = get('dandanplay-match-progress');
@@ -1079,6 +1079,6 @@ test('disabling all sources hides the network controls and leaves local add avai
   assert.equal(h.messages.at(-1).name, 'danmaku-file-add');
   status(true);
   assert.ok(controls.every(node => !node.hidden));
-  assert.equal(get('ddp-auto-network').checked, true);
+  assert.equal(get('ddp-auto-network'), undefined);
   assert.ok(!h.messages.some(m => m.name === 'dandanplay-set-auto-network'));
 });

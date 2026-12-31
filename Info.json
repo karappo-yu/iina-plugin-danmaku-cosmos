@@ -41,6 +41,7 @@
     "danmakuFontWeight": "500",
     "stylePreset": "nico",
     "dandanplaySources": {},
+    "danmakuLoadOrder": {},
     "dandanplayAppId": "",
     "dandanplayAppSecret": "",
     "dandanplayAutoNetwork": false,

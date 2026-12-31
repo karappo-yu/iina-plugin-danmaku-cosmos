@@ -69,7 +69,7 @@ test('IINA plugin preferences own the source controls and only add loopback host
   const {preferencesPage, preferenceDefaults, allowedDomains} = require('../Info.json');
   const html = read(preferencesPage);
   assert.deepEqual(sources.enabled(preferenceDefaults.dandanplaySources, 'Custom'),
-    [{baseUrl: null, name: 'DanDanPlay', useHash: true}]);
+    [{id: 'official', baseUrl: null, name: 'DanDanPlay'}]);
   assert.match(html, /src="ddp-sources.js"/);
   assert.match(html, /dandanplaySources/);
   assert.match(html, /type = 'checkbox'/);
