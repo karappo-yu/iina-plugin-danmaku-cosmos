@@ -3727,6 +3727,28 @@ test('failed and empty sources yield to lower priority before local fallback', a
   assert.doesNotMatch(JSON.stringify([h.sidebarMessages, h.logs, h.osdMessages]), /PrivateToken/);
 });
 
+test('a failed exact-match download preserves every candidate and its source', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [seriesSource, movieSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  await flushMicrotasks();
+  h.resolveNextHttp({data: {isMatched: true, matches: [{episodeId: 9}, {episodeId: 10}]}});
+  await flushMicrotasks();
+  h.rejectNextHttp({statusCode: 503});
+  await flushMicrotasks();
+  assert.equal(h.httpRequests.at(-1).url, movieApi + 'match');
+  assert.deepEqual(loadedComments(h.overlayMessages), []);
+  h.resolveNextHttp({data: {matches: [{episodeId: 11}]}});
+  await flushMicrotasks();
+
+  const status = h.sidebarMessages.findLast(m => m.name === 'dandanplay-status').data;
+  assert.equal(status.status, 'matched');
+  assert.deepEqual(status.matches.map(m => [m.episodeId, m.sourceName]), [[9, 'Series'], [10, 'Series'], [11, 'Movies']]);
+  assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
+  h.emitSidebar('dandanplay-select-match', {match: status.matches[1]});
+  assert.equal(h.httpRequests.at(-1).url, seriesApi + 'comment/10');
+});
+
 test('an unresponsive source cannot block matching or override later results', async () => {
   const h = createHarness(true, true, {dandanplaySources: [seriesSource, officialSource]});
   h.readyOverlay();
@@ -3871,11 +3893,55 @@ test('turning off automatic loading stops further lookups and restores local pla
   h.setVideo('file:///videos/A.mp4');
   await flushMicrotasks();
   h.emitSidebar('dandanplay-set-auto-network', {autoNetwork: false});
+  h.runTimers(0);
+  assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
   h.resolveNextHttp({data: {matches: []}});
   await flushMicrotasks();
   assert.deepEqual(h.httpRequests.map(r => r.url), [officialApi + 'match']);
-  assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
+  assert.equal(loadedComments(h.overlayMessages).length, 1);
   assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
+});
+
+test('cancelling automatic loading leaves manual title and episode queries active', async () => {
+  for (const setting of ['sidebar', 'preferences', 'danmaku']) {
+    const h = createHarness(true, true, {dandanplaySources: [officialSource]});
+    h.setVideo('file:///videos/C.mp4');
+    await flushMicrotasks();
+    assert.equal(h.httpRequests[0].url, officialApi + 'match');
+    h.emitSidebar('dandanplay-search', {keyword: 'Show', searchId: 41});
+    h.resolveHttp(1, {data: {animes: [{animeId: 2, animeTitle: 'Show'}]}});
+    await flushMicrotasks();
+    const hit = h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data.animes[0];
+    h.emitSidebar('dandanplay-get-bangumi', {sourceId: hit.sourceId, bangumiId: 2, searchId: 41});
+
+    if (setting === 'sidebar') h.emitSidebar('dandanplay-set-auto-network', {autoNetwork: false});
+    else if (setting === 'preferences') h.preferences.set('dandanplayAutoNetwork', false);
+    else h.toggleDanmaku();
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.resolveNextHttp({data: {bangumi: {episodes: [{episodeId: 9}]}}});
+    await flushMicrotasks();
+    const episodes = h.sidebarMessages.findLast(m => m.name === 'dandanplay-bangumi-result');
+    assert.equal(episodes?.data.episodes[0].episodeId, 9, setting);
+    assert.equal(h.context.pluginState.dandanplayState.status, 'idle', setting);
+    assert.equal(h.httpRequests.length, 3, setting);
+  }
+});
+
+test('a late automatic reply cannot discard a newer manual search', async () => {
+  const h = createHarness(true, true, {dandanplaySources: [officialSource]});
+  h.setVideo('file:///videos/C.mp4');
+  await flushMicrotasks();
+  h.emitSidebar('dandanplay-set-auto-network', {autoNetwork: false});
+  h.emitSidebar('dandanplay-search', {keyword: 'Show', searchId: 42});
+  h.resolveNextHttp(exactMatch);
+  await flushMicrotasks();
+  h.resolveNextHttp({data: {animes: [{animeId: 2, animeTitle: 'Show'}]}});
+  await flushMicrotasks();
+  const search = h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result');
+  assert.equal(search?.data.searchId, 42);
+  assert.equal(search.data.animes[0].animeId, 2);
+  assert.equal(h.httpRequests.length, 2);
 });
 
 test('custom file badges follow the source through download, relabeling and cache restoration', async () => {
@@ -4097,6 +4163,30 @@ test('source edits restore discovered local comments only for interrupted automa
   }
 });
 
+test('consecutive source edits retain local recovery unless a new selection takes over', async () => {
+  for (const action of ['none', 'local', 'manual', 'video']) {
+    const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+    h.readyOverlay();
+    h.setVideo('file:///videos/A.mp4');
+    h.preferences.set('dandanplaySources', []);
+    h.emitEvent('iina.window-main.changed', true);
+    h.preferences.set('dandanplaySources', [officialSource]);
+    h.emitEvent('iina.window-main.changed', true);
+
+    if (action === 'local') h.emitSidebar('select-danmaku-file', {path: '/videos/B.xml'});
+    if (action === 'manual') h.emitSidebar('dandanplay-trigger-match');
+    if (action === 'video') h.setVideo('file:///videos/C.mp4');
+    h.runTimers(0);
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+
+    const loaded = loadedComments(h.overlayMessages);
+    assert.equal(loaded.length, action === 'none' || action === 'local' ? 1 : 0, action);
+    if (loaded.length) assert.match(loaded[0], action === 'local' ? /B comment/ : /A comment/);
+    assert.equal(h.httpRequests.length, action === 'manual' || action === 'video' ? 2 : 1, action);
+  }
+});
+
 test('closing the picker during rematch keeps sidebar choices and restores local playback', async () => {
   for (const action of ['native', 'skip', 'disable']) {
     const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
@@ -4119,6 +4209,30 @@ test('closing the picker during rematch keeps sidebar choices and restores local
     assert.equal(h.context.pluginState.dandanplayState.matches[0].episodeId, 9);
     assert.match(loadedComments(h.overlayMessages)[0], /A comment/);
     assert.equal(h.pendingTimers(500).length, 0);
+  }
+});
+
+test('the picker watch can discover a settings change after native close', async () => {
+  for (const nativeClose of [true, false]) {
+    const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
+    h.readyOverlay();
+    h.setVideo('file:///videos/A.mp4');
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.runTimers(0);
+    h.readyPicker();
+    assert.equal(h.picker.isOpen(), true);
+
+    h.preferences.set('dandanplayMatchPicker', false);
+    if (nativeClose) h.picker.close();
+    h.runTimers(500);
+    h.runTimers(0);
+    assert.equal(h.picker.isOpen(), false);
+    assert.equal(h.pendingTimers(500).length, 0);
+    assert.equal(loadedComments(h.overlayMessages).length, 1);
+    assert.match(loadedComments(h.overlayMessages)[0], /A comment/);
+    h.pickerAction('choose', {index: 0});
+    assert.equal(h.httpRequests.length, 1);
   }
 });
 

@@ -1374,7 +1374,7 @@ onPluginMessage("dandanplay-status", function (data) {
     // Reset the previous video's expanded panel so reopening can trigger matching.
     if (data.status === 'idle') {
       ddpMatchesExpanded = false;
-      releasePendingBangumiItem();
+      if (data.resetSearch !== false) releasePendingBangumiItem();
     }
     if (data.episodeId !== undefined) ddpState.episodeId = data.episodeId;
     if (data.sourceId !== undefined) ddpState.sourceId = data.sourceId;

@@ -33,7 +33,12 @@ function createMatchPicker({win, post, lang, title, getAppearance, setTimeout, c
   }
 
   function currentRequest(current) {
-    return current === session && current.isCurrent() && current === session;
+    if (current !== session) return false;
+    // Checking preferences can close the session before this call returns.
+    const active = current.isCurrent();
+    if (current !== session) return false;
+    if (!active) close();
+    return active;
   }
 
   // Called only from main-run-loop timers and WebKit message handlers.

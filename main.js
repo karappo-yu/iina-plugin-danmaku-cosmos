@@ -147,6 +147,7 @@ let videoDiscoveryTimer = null;
 let currentDdpCache;
 let ddpRequestGeneration = 0;
 let ddpRequestOrigin;
+let ddpLocalFallbackTimer = null;
 let ddpSearchGeneration = 0;
 let videoSeekInProgress = false;
 let previewPausedSeek = false;
@@ -915,12 +916,11 @@ function ddpSyncState(resetSearch = false) {
   });
 }
 
-function ddpResetState(notify = true) {
+function resetDdpLoadState() {
+  cancelLocalFallback();
   matchPicker.close();
   ddpRequestOrigin = undefined;
   ddpRequestGeneration += 1;
-  ddpSearchGeneration += 1;
-  ddpBangumiGeneration += 1;
   commitState({dandanplayState: {
     status: 'idle',
     episodeId: null,
@@ -929,25 +929,18 @@ function ddpResetState(notify = true) {
     matches: null,
     matchType: ''
   }});
+}
+
+function ddpResetState(notify = true) {
+  resetDdpLoadState();
+  ddpSearchGeneration += 1;
+  ddpBangumiGeneration += 1;
   if (notify) ddpSyncState(true);
 }
 
-// Cancel an automatic lookup without invalidating sidebar searches that may
-// be running at the same time. The full reset also advances search and
-// bangumi generations, which is only appropriate for an explicit state reset.
-function cancelAutomaticDdpLoad() {
-  matchPicker.close();
-  ddpRequestOrigin = undefined;
-  ddpRequestGeneration += 1;
-  commitState({dandanplayState: {
-    status: 'idle',
-    episodeId: null,
-    sourceId: null,
-    error: '',
-    matches: null,
-    matchType: ''
-  }});
-  ddpSyncState();
+function isAutomaticDdpLoadPending() {
+  const status = pluginState.dandanplayState.status;
+  return ddpRequestOrigin === DDP_LOAD_ORIGIN.AUTO && (status === 'matching' || status === 'loading');
 }
 
 // Only a generation-scoped ID and a display name cross the sidebar bridge.
@@ -966,7 +959,9 @@ function sourceInfo(source) {
 }
 
 function scheduleLocalFallback() {
-  setTimeout(() => {
+  if (ddpLocalFallbackTimer !== null) return;
+  ddpLocalFallbackTimer = setTimeout(() => {
+    ddpLocalFallbackTimer = null;
     if (pluginState.danmakuEnabled && !pluginState.currentDanmakuStatus.isLoaded &&
         !pluginState.danmakuFileList.selectedPaths.length && videoDiscoveryTimer === null) {
       loadFirstLocalDanmaku();
@@ -974,16 +969,25 @@ function scheduleLocalFallback() {
   }, 0);
 }
 
-function syncDdpSettingToggles() {
-  const autoNetwork = preferences.get('dandanplayAutoNetwork') === true;
-  if (autoNetwork !== pluginState.dandanplayAutoNetwork) {
-    commitState({dandanplayAutoNetwork: autoNetwork});
-    ddpSyncState();
-    if (!autoNetwork) {
-      matchPicker.close();
-      scheduleLocalFallback();
-    }
+function cancelLocalFallback() {
+  if (ddpLocalFallbackTimer === null) return;
+  clearTimeout(ddpLocalFallbackTimer);
+  ddpLocalFallbackTimer = null;
+}
+
+function setDdpAutoNetwork(autoNetwork) {
+  if (autoNetwork === pluginState.dandanplayAutoNetwork) return;
+  commitState({dandanplayAutoNetwork: autoNetwork});
+  if (!autoNetwork) {
+    if (isAutomaticDdpLoadPending()) resetDdpLoadState();
+    else matchPicker.close();
+    scheduleLocalFallback();
   }
+  ddpSyncState();
+}
+
+function syncDdpSettingToggles() {
+  setDdpAutoNetwork(preferences.get('dandanplayAutoNetwork') === true);
 
   const matchPickerPref = preferences.get('dandanplayMatchPicker');
   if (matchPickerPref !== lastDdpMatchPickerPref) {
@@ -1009,23 +1013,15 @@ function syncDdpSources(notify = true) {
   }
   const sources = ddpSources.enabled(saved, t('ddp_custom'));
   if (JSON.stringify(sources) === JSON.stringify(activeDdpSources)) return false;
-  const status = pluginState.dandanplayState.status;
-  const interruptedAutoLoad = matchPicker.isActive() || (ddpRequestOrigin === DDP_LOAD_ORIGIN.AUTO &&
-    (status === 'matching' || status === 'loading'));
+  const needsLocalFallback = ddpLocalFallbackTimer !== null || matchPicker.isActive() || isAutomaticDdpLoadPending();
   activeDdpSources = sources;
   ddpSourceGeneration += 1;
   currentDdpCache = undefined;
   ddpResetState(notify);
-  if (interruptedAutoLoad) {
+  if (needsLocalFallback) {
     // Source edits can first be observed on an HTTP callback. Resume local
-    // playback on the main loop unless another selection has taken over.
-    const generation = ddpRequestGeneration;
-    setTimeout(() => {
-      if (generation === ddpRequestGeneration && videoDiscoveryTimer === null && pluginState.danmakuEnabled &&
-          !pluginState.currentDanmakuStatus.isLoaded && !pluginState.danmakuFileList.selectedPaths.length) {
-        loadFirstLocalDanmaku();
-      }
-    }, 0);
+    // playback on the main loop, even across multiple source edits.
+    scheduleLocalFallback();
   }
   if (lastDdpSearchId !== undefined) {
     sidebarPostMessage('dandanplay-search-result', {
@@ -1054,18 +1050,14 @@ async function ddpResponse(source, request) {
 }
 
 function startDdpRequest(origin, videoUrl, loadGeneration) {
+  cancelLocalFallback();
   matchPicker.close();
   ddpRequestOrigin = origin;
   const generation = ++ddpRequestGeneration;
   return function isCurrent() {
     if (generation !== ddpRequestGeneration || videoUrl !== currentVideoUrl ||
         loadGeneration !== danmakuLoadGeneration || syncDdpSources()) return false;
-    if (origin !== DDP_LOAD_ORIGIN.MANUAL && !pluginState.danmakuEnabled) {
-      cancelAutomaticDdpLoad();
-      loadFirstLocalDanmaku();
-      return false;
-    }
-    return true;
+    return generation === ddpRequestGeneration;
   };
 }
 
@@ -1139,17 +1131,10 @@ async function queryPickerEpisodes(anime) {
 
 async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGeneration = danmakuLoadGeneration) {
   if (awaitingFileLoaded) return;
-  syncDdpSources(false);
+  syncDdpSources();
   if (!activeDdpSources.length) return finishDdpFailure(t('ddp_disabled'), t('ddp_disabled'));
-  const currentRequest = startDdpRequest(origin, url, loadGeneration);
   const manual = origin === DDP_LOAD_ORIGIN.MANUAL;
-  function isCurrent() {
-    if (!currentRequest()) return false;
-    if (manual || pluginState.dandanplayAutoNetwork) return true;
-    cancelAutomaticDdpLoad();
-    if (!pluginState.currentDanmakuStatus.isLoaded) loadFirstLocalDanmaku();
-    return false;
-  }
+  const isCurrent = startDdpRequest(origin, url, loadGeneration);
   var path = filePathFromUrl(url);
   var fileName;
   if (path) {
@@ -1189,7 +1174,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
       commitDdpState({sourceId: ddpSourceId(source)});
       ddpSyncState();
     }
-    let match, converted;
+    let match, converted, results;
     try {
       if (source.useHash && path && hashInfo === undefined) {
         hashInfo = await ddpClient.calcFileHash(path);
@@ -1203,7 +1188,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
         result = await queryDdpMatches(source, byName);
         if (!isCurrent()) return;
       }
-      const results = result.matches;
+      results = result.matches;
       if (!result.exact) {
         for (const candidate of results) candidates.push(candidate);
         continue;
@@ -1218,7 +1203,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
       if (!isCurrent()) return;
       if (!firstError) firstError = sourceError(source, err);
       if (match) {
-        candidates.push(match);
+        for (const candidate of results) candidates.push(candidate);
         commitDdpState({status: 'matching', episodeId: null, sourceId: match.sourceId,
           matches: candidates.slice(), matchType: ''});
         ddpSyncState();
@@ -1232,7 +1217,6 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
   if (candidates.length) {
     commitDdpState({status: 'matched', matches: candidates});
     ddpSyncState();
-    if (firstError && !manual && ddpFallbackToLocal(true)) return;
     if (!manual && preferences.get('dandanplayMatchPicker') === true && matchPicker.show({
       fileName: byName.fileName.trim(), matches: candidates, isCurrent,
       singleSourceName: activeDdpSources.length === 1 ? activeDdpSources[0].name : '',
@@ -1241,7 +1225,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
         ddpSyncState();
       },
       retry: queryPickerResults, episodes: queryPickerEpisodes, noMatch: t('ddp_no_match'),
-      onSkip: () => ddpFallbackToLocal(), onChoose: selectEpisode
+      onSkip: () => ddpFallbackToLocal(!!firstError), onChoose: selectEpisode
     })) return;
     ddpFallbackToLocal(!!firstError);
   } else if (firstError) {
@@ -1789,7 +1773,12 @@ function setDanmakuEnabled(enabled, options) {
     syncPlaybackObservers();
     if (options.osd !== false) core.osd(t('danmaku_on'));
   } else {
-    matchPicker.close();
+    if (isAutomaticDdpLoadPending()) {
+      resetDdpLoadState();
+      ddpSyncState();
+    } else {
+      matchPicker.close();
+    }
     cancelOverlayReveal();
     updateOverlayOpacity();
     if (overlayReady) overlayPostMessage('toggle-danmaku', playbackSnapshot());
@@ -1961,11 +1950,11 @@ function registerSidebarHandlers() {
 
   sidebarOnMessage("request-state", function () {
     // Lazy sidebar initialization reads the existing session without rediscovering sources.
-    syncDdpSources(false);
+    const resetSearch = syncDdpSources(false);
     sidebarPostMessage('danmaku-state', stateSnapshot());
     sidebarPostMessage("danmaku-file-list", pluginState.danmakuFileList);
     sendDanmakuFilterInfo();
-    ddpSyncState();
+    ddpSyncState(resetSearch);
   });
 
   sidebarOnMessage("select-danmaku-file", function (data) {
@@ -1976,18 +1965,13 @@ function registerSidebarHandlers() {
 
   sidebarOnMessage("dandanplay-set-auto-network", function (data) {
     if (typeof data.autoNetwork !== 'boolean') return;
-    commitState({dandanplayAutoNetwork: data.autoNetwork});
-    if (!data.autoNetwork && matchPicker.isActive()) {
-      matchPicker.close();
-      loadFirstLocalDanmaku();
-    }
-    ddpSyncState();
+    setDdpAutoNetwork(data.autoNetwork);
   });
 
   sidebarOnMessage("dandanplay-search", async function (data) {
     if (typeof data.keyword !== 'string' || !data.keyword.trim()) return;
     // A preference change discovered here cancels the previous query only.
-    if (syncDdpSources(false)) ddpSyncState();
+    syncDdpSources();
     const searchId = data.searchId;
     lastDdpSearchId = searchId;
     const generation = ++ddpSearchGeneration;

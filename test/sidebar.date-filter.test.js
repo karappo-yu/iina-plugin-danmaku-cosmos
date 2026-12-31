@@ -918,7 +918,11 @@ test('idle network status releases a bangumi row whose request was cancelled', (
   h.emit('dandanplay-search-result', {searchId, animes: [{animeId: 1, animeTitle: 'A'}]});
   const row = h.elements.get('dandanplay-search-results-list').children[0];
   row.fire('click');
-  h.emit('dandanplay-status', {status: 'idle'});
+  h.emit('dandanplay-status', {status: 'idle', resetSearch: false});
+  assert.equal(row.children[1].textContent, h.context.t('loading_episodes'));
+  row.fire('click');
+  assert.equal(h.messages.filter(m => m.name === 'dandanplay-get-bangumi').length, 1);
+  h.emit('dandanplay-status', {status: 'idle', resetSearch: true});
   assert.equal(row.children[1].textContent, h.context.t('click_load_episodes'));
   row.fire('click');
   assert.deepEqual(h.messages.filter(m => m.name === 'dandanplay-get-bangumi').map(m => m.data.bangumiId), ['1', '1']);
