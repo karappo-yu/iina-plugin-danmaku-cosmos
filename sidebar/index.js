@@ -1761,6 +1761,7 @@ iina.postMessage("danmaku-browser-watch", { watch: false });
 // Closing the sidebar on the Filter tab sends no tab switch; pause the
 // playback-time push while hidden and resume it when shown again.
 document.addEventListener("visibilitychange", function () {
+  iina.postMessage('sidebar-visibility', {visible: document.visibilityState !== 'hidden'});
   if (document.visibilityState === 'hidden') endDensityInputEdit();
   if (activeTabName !== 'filter') return;
   if (document.visibilityState === 'hidden') {
@@ -1968,4 +1969,4 @@ if (typeof ResizeObserver !== 'undefined') {
   }).observe(browserList.el);
 }
 
-iina.postMessage("request-state");
+iina.postMessage("request-state", {visible: document.visibilityState !== 'hidden'});

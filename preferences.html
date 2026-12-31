@@ -123,12 +123,19 @@
         item.disabled = disabled;
         select.append(item);
       }
-      function updateSteps(index) {
+      function updateSteps(index, action) {
         saveOrder();
         renderSteps();
-        el('steps').children[index]?.scrollIntoView({block: 'nearest'});
+        const row = el('steps').children[index];
+        row?.scrollIntoView({block: 'nearest'});
+        if (!action) return;
+        // At either end, put focus on the opposite direction, never a
+        // disabled button. After the last deletion return to the method menu.
+        const target = row?.querySelector('.' + action);
+        const fallback = action === 'up' ? '.down' : '.up';
+        (target?.disabled ? row.querySelector(fallback) : target || el('kind')).focus();
       }
-      function sourceSelect(step, index, sources) {
+      function sourceSelect(step, index, sources, warning) {
         const select = document.createElement('select');
         select.setAttribute('aria-label', labels.source + ' ' + (index + 1));
         if (step.kind === 'filename') option(select, 'all', labels.all);
@@ -139,13 +146,21 @@
           option(select, step.source, name + ' (' + labels.unavailable + ')', true);
         }
         select.value = step.source;
-        select.onchange = () => { step.source = select.value; updateSteps(index); };
+        function updateWarning() {
+          if (warning) warning.hidden = step.source === 'official';
+        }
+        updateWarning();
+        select.onchange = () => {
+          step.source = select.value;
+          saveOrder();
+          updateWarning();
+        };
         return select;
       }
       function renderSteps() {
         const group = el('steps');
         group.textContent = '';
-        const sources = DdpSources.enabled(rows, labels.custom).filter(s => s.baseUrl !== '');
+        const sources = DdpSources.enabledRows(rows, labels.custom);
         if (!steps.length) {
           const empty = document.createElement('div');
           empty.className = 'empty secondary';
@@ -162,25 +177,28 @@
           title.className = 'name';
           title.textContent = (index + 1) + '. ' + labels[step.kind];
           line.append(title);
-          if (step.kind !== 'local') line.append(sourceSelect(step, index, sources));
           container.append(line);
+          if (step.kind !== 'local') {
+            let warning;
+            if (step.kind === 'hash') {
+              warning = document.createElement('p');
+              warning.className = 'small';
+              warning.textContent = labels.warning;
+              container.append(warning);
+            }
+            line.append(sourceSelect(step, index, sources, warning));
+          }
           function move(to) {
             steps.splice(index, 1);
             steps.splice(to, 0, step);
-            updateSteps(to);
+            updateSteps(to, to < index ? 'up' : 'down');
           }
           button(line, index, 'up', '↑', index === 0, () => move(index - 1));
           button(line, index, 'down', '↓', index === steps.length - 1, () => move(index + 1));
           button(line, index, 'remove', '−', false, () => {
             steps.splice(index, 1);
-            updateSteps(Math.min(index, steps.length - 1));
+            updateSteps(Math.min(index, steps.length - 1), 'remove');
           });
-          if (step.kind === 'hash' && step.source !== 'official') {
-            const warning = document.createElement('p');
-            warning.className = 'small';
-            warning.textContent = labels.warning;
-            container.append(warning);
-          }
         });
         const local = steps.some(step => step.kind === 'local');
         el('kind').firstChild.disabled = local;
@@ -254,8 +272,11 @@
         if (focusIndex !== undefined) list.children[focusIndex].scrollIntoView({block: 'nearest'});
       }
 
+      function customId() {
+        return 'custom-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+      }
       el('add').onclick = () => {
-        const id = 'custom-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+        const id = customId();
         rows.push({id, enabled: true, name: '', url: ''});
         save();
         render(rows.length - 1);
@@ -266,11 +287,25 @@
       for (const key of keys) prefs.get(key, value => {
         initial[key] = value;
         if (Object.keys(initial).length !== keys.length) return;
-        rows = DdpSources.rows(initial.dandanplaySources);
+        // Persist source identities alongside the order. A later import
+        // without IDs must not inherit an old step by its array position.
+        const assigned = new Map();
+        rows = DdpSources.rows(initial.dandanplaySources, (legacy, reserved, used) => {
+          let id = customId();
+          while (reserved.has(id) || used.has(id)) id += '-1';
+          assigned.set(legacy, id);
+          return id;
+        });
         const yes = value => value === true || value === 1;
         steps = DdpSources.loadOrder(initial.danmakuLoadOrder, rows,
           yes(initial.dandanplayAutoNetwork), yes(initial.dandanplayMatchPicker));
-        if (!Array.isArray(initial.danmakuLoadOrder)) saveOrder();
+        if (assigned.size) {
+          for (const step of steps) {
+            if (assigned.has(step.source)) step.source = assigned.get(step.source);
+          }
+          prefs.set('dandanplaySources', rows);
+        }
+        if (assigned.size || !Array.isArray(initial.danmakuLoadOrder)) saveOrder();
         kind.value = steps.some(step => step.kind === 'local') ? 'hash' : 'local';
         renderSteps();
         render();

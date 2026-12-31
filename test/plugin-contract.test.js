@@ -68,7 +68,7 @@ test('the native DanDanPlay client sends credentials to a permitted host', async
 test('IINA plugin preferences own the source controls and only add loopback hosts', () => {
   const {preferencesPage, preferenceDefaults, allowedDomains} = require('../Info.json');
   const html = read(preferencesPage);
-  assert.deepEqual(sources.enabled(preferenceDefaults.dandanplaySources, 'Custom'),
+  assert.deepEqual(sources.enabledRows(preferenceDefaults.dandanplaySources, 'Custom'),
     [{id: 'official', baseUrl: null, name: 'DanDanPlay'}]);
   assert.match(html, /src="ddp-sources.js"/);
   assert.match(html, /dandanplaySources/);
@@ -129,12 +129,12 @@ test('equivalent ports and repeated API suffixes share a source while token case
     'https://localhost:443/Ab', 'https://localhost/Ab/Api/v2', 'https://localhost/ab',
     'http://[::1]:09321/Ab/api/v2', 'http://[::1]:9321/Ab'];
   const saved = urls.map((url, index) => ({enabled: true, name: String(index), url}));
-  const active = sources.enabled(saved, 'Custom');
+  const active = sources.uniqueEndpoints(sources.enabledRows(saved, 'Custom'));
   assert.deepEqual(active.map(s => [s.name, s.baseUrl]), [
     ['0', 'http://localhost/Ab'], ['2', 'https://localhost/Ab'],
     ['4', 'https://localhost/ab'], ['5', 'http://[::1]:9321/Ab']
   ]);
-  assert.deepEqual(sources.enabled([], 'Custom'), []);
+  assert.deepEqual(sources.enabledRows([], 'Custom'), []);
 });
 
 test('server cache and episode identities distinguish token paths that share a legacy path hash', () => {
@@ -150,4 +150,15 @@ test('bracketed IPv6 literals keep the port and token path', () => {
   for (const bad of ['[1:2]', '[:::]', '[1::2::3]', '[abcd0::1]', '[::1]:65536', '::1']) {
     assert.equal(sources.normalizeUrl('http://' + bad), '');
   }
+});
+
+test('row IDs are unique and stable with explicit IDs before or after missing and duplicate IDs', () => {
+  const saved = [{id: 'legacy-1'}, {}, {id: 'legacy-1'}, {id: 'custom-a'}, {id: 'custom-a'}, {}, {id: 'legacy-5'}];
+  const rows = sources.rows(saved);
+  assert.equal(rows[0].id, 'legacy-1');
+  assert.equal(rows[3].id, 'custom-a');
+  assert.equal(rows[6].id, 'legacy-5');
+  assert.equal(new Set(rows.map(r => r.id)).size, rows.length);
+  assert.deepEqual(sources.rows(rows), rows);
+  assert.deepEqual(sources.rows(saved), rows);
 });

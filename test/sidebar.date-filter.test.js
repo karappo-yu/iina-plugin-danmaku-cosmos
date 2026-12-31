@@ -901,10 +901,13 @@ test('sidebar visibility pauses and resumes watching only on the filter tab', ()
     h.tabs.find(tab => tab.dataset.tab === name).fire('click');
     h.messages.length = 0;
     h.document.visibilityState = 'hidden'; h.document.fire('visibilitychange');
+    assert.equal(h.messages.shift().data.visible, false);
     assert.deepEqual(h.messages.map(m => [m.name, m.data && m.data.watch]),
       name === 'filter' ? [['danmaku-browser-watch', false]] : [], name);
     h.messages.length = 0;
     h.document.visibilityState = 'visible'; h.document.fire('visibilitychange');
+    assert.equal(h.messages[0].name, 'sidebar-visibility');
+    assert.equal(h.messages.shift().data.visible, true);
     assert.deepEqual(h.messages.map(m => [m.name, m.data && m.data.watch]),
       name === 'filter' ? [['danmaku-browser-request', undefined], ['danmaku-browser-watch', true]] : [], name);
   }

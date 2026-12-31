@@ -1,7 +1,10 @@
 // Shared by the IINA preferences WebView and the JavaScriptCore player.
 const DdpSources = (() => {
-  function rows(saved) {
+  function rows(saved, assignId) {
     if (!Array.isArray(saved)) return [{id: 'official', official: true, enabled: true}];
+    // Reserve explicit IDs first, including those on later and disabled rows.
+    const reserved = new Set(saved.map(row => row?.id));
+    const used = new Set();
     let hasOfficial = false;
     const result = [];
     for (const [index, row] of saved.entries()) {
@@ -11,10 +14,17 @@ const DdpSources = (() => {
         if (!hasOfficial) result.push({id: 'official', official: true, enabled});
         hasOfficial = true;
       } else {
-        // Freeze the identities of legacy rows on the first settings edit. Never
-        // copy a URL (which can include a token) into the load order.
-        const id = typeof row.id === 'string' && /^(legacy|custom)-[a-z0-9-]+$/.test(row.id)
-          ? row.id : 'legacy-' + index;
+        let id = row.id;
+        if (typeof id !== 'string' || !/^(legacy|custom)-[a-z0-9-]+$/.test(id) || used.has(id)) {
+          // Until preferences are opened, both runtimes must derive the same
+          // unique legacy reference. The first explicit occurrence wins.
+          const base = 'legacy-' + index;
+          id = base;
+          let suffix = 0;
+          while (reserved.has(id) || used.has(id)) id = base + '-' + (++suffix);
+          if (assignId) id = assignId(id, reserved, used);
+        }
+        used.add(id);
         result.push({id, enabled, useHash: row.useHash === true, name: typeof row.name === 'string' ? row.name : '',
           url: typeof row.url === 'string' ? row.url : ''});
       }
@@ -49,21 +59,29 @@ const DdpSources = (() => {
     return protocol + '://' + host + (port && port !== defaultPort ? ':' + port : '') + path;
   }
 
-  function enabled(saved, customLabel) {
+  function enabledRows(saved, customLabel) {
     const sources = [];
-    const seen = new Set();
     let number = 0;
     for (const row of rows(saved)) {
       if (!row.official) number++;
       if (!row.enabled) continue;
       const baseUrl = row.official ? null : normalizeUrl(row.url);
-      if (seen.has(baseUrl)) continue;
-      seen.add(baseUrl);
+      if (baseUrl === '') continue;
       const name = row.official ? 'DanDanPlay' : row.name.trim() || customLabel + ' ' + number;
       sources.push({id: row.id, baseUrl, name});
     }
-    // A blank row while editing must not interfere with other lookups.
-    return sources.length > 1 ? sources.filter(source => source.baseUrl !== '') : sources;
+    return sources;
+  }
+
+  // Explicit steps target rows. Only operations spanning all servers should
+  // collapse equivalent endpoints, retaining the first enabled row's label.
+  function uniqueEndpoints(sources) {
+    const seen = new Set();
+    return sources.filter(source => {
+      if (seen.has(source.baseUrl)) return false;
+      seen.add(source.baseUrl);
+      return true;
+    });
   }
 
   // A missing array means the pre-list preferences are still in use. An
@@ -92,7 +110,7 @@ const DdpSources = (() => {
     return steps;
   }
 
-  return {rows, normalizeUrl, enabled, loadOrder};
+  return {rows, normalizeUrl, enabledRows, uniqueEndpoints, loadOrder};
 })();
 
 if (typeof module !== 'undefined') module.exports = DdpSources;

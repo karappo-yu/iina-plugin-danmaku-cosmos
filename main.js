@@ -143,7 +143,10 @@ const OVERLAY_REVEAL_TIMEOUT_MS = 500;
 let videoDiscoveryTimer = null;
 // A missing entry is cached as null for this video and source.
 const videoCaches = new Map();
-let sidebarRequestedState = false;
+let sidebarVisible = false;
+let cacheListTimer = null;
+// Keep server URLs and episode metadata on the player side of the bridge.
+const listedEpisodes = new Map();
 let ddpRequestGeneration = 0;
 let ddpRequestOrigin;
 let ddpSearchGeneration = 0;
@@ -153,7 +156,8 @@ let ddpBangumiGeneration = 0;
 let ddpSourceGeneration = 0;
 let savedDdpSources = JSON.stringify(preferences.get('dandanplaySources') ?? null);
 let loadOrder = readLoadOrder(preferences.get('dandanplaySources'));
-let activeDdpSources = ddpSources.enabled(preferences.get('dandanplaySources'), t('ddp_custom'));
+let activeDdpSources = ddpSources.enabledRows(preferences.get('dandanplaySources'), t('ddp_custom'));
+let ddpEndpoints = ddpSources.uniqueEndpoints(activeDdpSources);
 let lastDdpSearchId;
 var timePosListenerID = null;
 var windowScaleListenerID = null;
@@ -946,7 +950,7 @@ function ddpSourceId(source) {
 }
 
 function sourceForSelection(id) {
-  if (id === undefined && activeDdpSources.length === 1) return activeDdpSources[0];
+  if (id === undefined && ddpEndpoints.length === 1) return ddpEndpoints[0];
   return activeDdpSources.find(source => ddpSourceId(source) === id);
 }
 
@@ -970,7 +974,7 @@ function syncDdpSources(notify = true) {
   savedDdpSources = snapshot;
   if (orderChanged) loadOrder = order;
   syncPreferencesSoon();
-  const sources = ddpSources.enabled(saved, t('ddp_custom'));
+  const sources = ddpSources.enabledRows(saved, t('ddp_custom'));
   if (JSON.stringify(sources) === JSON.stringify(activeDdpSources)) {
     if (orderChanged && isAutomaticDdpLoadPending()) {
       resetDdpLoadState();
@@ -979,9 +983,10 @@ function syncDdpSources(notify = true) {
     return false;
   }
   activeDdpSources = sources;
+  ddpEndpoints = ddpSources.uniqueEndpoints(sources);
   ddpSourceGeneration += 1;
-  videoCaches.clear();
   ddpResetState(notify);
+  refreshCachedSources();
   if (lastDdpSearchId !== undefined) {
     sidebarPostMessage('dandanplay-search-result', {
       searchId: lastDdpSearchId, animes: [], error: t('ddp_source_changed')
@@ -1031,6 +1036,17 @@ function sourceError(source, err) {
   return source.baseUrl === null ? message : source.name + ' · ' + message;
 }
 
+// Keep the first occurrence per source and episode. Separate steps can still
+// repeat a request, and an exact hit on a later attempt can win.
+function uniqueMatches(items) {
+  const candidates = new Map();
+  for (const item of items) {
+    const key = item.sourceId + ':' + Number(item.episodeId);
+    if (!candidates.has(key)) candidates.set(key, item);
+  }
+  return Array.from(candidates.values());
+}
+
 async function queryDdpMatches(source, body) {
   const data = await ddpResponse(source, ddpClient.matchVideo(source.baseUrl, body));
   if (data.matches != null && !Array.isArray(data.matches)) throw new Error(t('ddp_api_error'));
@@ -1073,7 +1089,7 @@ async function queryPickerResults(sources, kind, keyword) {
   }));
   const items = groups.flatMap(group => group.items);
   const failed = groups.find(group => group.error);
-  return {items, error: failed ? failed.error : ''};
+  return {items: kind === 'matches' ? uniqueMatches(items) : items, error: failed ? failed.error : ''};
 }
 
 async function queryPickerEpisodes(anime) {
@@ -1103,21 +1119,16 @@ function showDdpState(patch) {
   ddpSyncState();
 }
 
-function chooseFilenameMatch(run, sources, fileName) {
-  return new Promise(resolve => {
-    const shown = matchPicker.show({
-      fileName: fileName.trim(), matches: run.candidates, isCurrent: run.isCurrent,
-      singleSourceName: sources.length === 1 ? sources[0].name : '',
-      onMatches(items) {
-        run.candidates = items;
-        showDdpState({matches: items});
-      },
-      retry: (kind, keyword) => queryPickerResults(sources, kind, keyword),
-      episodes: queryPickerEpisodes, noMatch: t('ddp_no_match'),
-      onSkip: () => resolve(null),
-      onChoose: (match, matchType) => resolve({match, matchType})
-    });
-    if (!shown) resolve(null);
+function chooseFilenameMatch(run, sources, fileName, matches) {
+  return matchPicker.show({
+    fileName: fileName.trim(), matches, isCurrent: run.isCurrent,
+    singleSourceName: sources.length === 1 ? sources[0].name : '',
+    onMatches(items) {
+      run.sidebarMatches = items;
+      showDdpState({matches: items});
+    },
+    retry: (kind, keyword) => queryPickerResults(sources, kind, keyword),
+    episodes: queryPickerEpisodes, noMatch: t('ddp_no_match')
   });
 }
 
@@ -1125,13 +1136,14 @@ async function matchFilename(run, sources) {
   const fileName = run.byName.fileName;
   const result = await queryPickerResults(sources, 'matches', fileName);
   if (!run.isCurrent()) return;
-  run.candidates = result.items;
+  // A picker starts a new sidebar result set scoped to its own query.
+  run.sidebarMatches = result.items;
   if (!result.items.length) {
     if (result.error) run.error = result.error;
     return;
   }
   showDdpState({status: 'matched', matches: result.items});
-  return chooseFilenameMatch(run, sources, fileName);
+  return chooseFilenameMatch(run, sources, fileName, result.items);
 }
 
 async function matchByHashOrManual(run, source) {
@@ -1145,7 +1157,7 @@ async function matchByHashOrManual(run, source) {
   if (!run.manual && !run.hashInfo) return;
   const body = useHash && run.hashInfo ? ddpClient.prepareMatch(run.fileName, run.hashInfo) : run.byName;
   const result = await queryDdpMatches(source, body);
-  run.candidates = run.candidates.concat(result.matches);
+  run.sidebarMatches = uniqueMatches(run.sidebarMatches.concat(result.matches));
   if (result.exact) return {match: result.matches[0], matchType: source.baseUrl === null ? 'hash' : 'server'};
 }
 
@@ -1163,6 +1175,7 @@ async function tryNetworkStep(run, step, sources) {
   try {
     const choice = step.kind === 'filename' ? await matchFilename(run, sources) : await matchByHashOrManual(run, source);
     if (!run.isCurrent()) return false;
+    if (choice?.cancelled) return true;
     if (choice) {
       const {match, matchType} = choice;
       source = sourceForSelection(match.sourceId);
@@ -1175,19 +1188,19 @@ async function tryNetworkStep(run, step, sources) {
         }
       }
       showDdpState({status: 'loading', episodeId: match.episodeId, sourceId: match.sourceId, matchType,
-        matches: run.candidates});
+        matches: run.sidebarMatches});
       const converted = await fetchDdpComments(source, match.episodeId);
       if (!run.isCurrent()) return false;
-      acceptDdpComments(source, match, converted, true);
+      acceptDdpComments(source, match, converted, matchType);
       return true;
     }
     // A skipped picker retains its latest (possibly edited) sidebar results.
-    if (step.kind === 'filename' && run.candidates.length) return false;
+    if (step.kind === 'filename' && run.sidebarMatches.length) return false;
   } catch (err) {
     if (!run.isCurrent()) return false;
     run.error = sourceError(source, err);
   }
-  const matches = run.candidates.length ? run.candidates : null;
+  const matches = run.sidebarMatches.length ? run.sidebarMatches : null;
   showDdpState({status: matches ? 'matched' : run.error ? 'error' : 'no-match',
     error: run.error || (matches ? '' : t('ddp_no_match')), episodeId: null, matches, matchType: ''});
   return false;
@@ -1199,40 +1212,46 @@ async function runLoadSteps(url, loadGeneration, manual = false) {
   if (awaitingFileLoaded || (!manual && !pluginState.danmakuEnabled)) return;
   syncDdpSources();
   if (manual && !activeDdpSources.length) return finishDdpFailure(t('ddp_disabled'), t('ddp_disabled'));
-  const steps = manual ? activeDdpSources.map(source => ({kind: 'manual', source: source.id})) : loadOrder;
+  const steps = manual ? ddpEndpoints.map(source => ({kind: 'manual', source: source.id})) : loadOrder;
   if (!steps.length) return;
   const origin = manual ? DDP_LOAD_ORIGIN.MANUAL : DDP_LOAD_ORIGIN.AUTO;
   const isCurrent = startDdpRequest(origin, url, loadGeneration);
   const path = filePathFromUrl(url);
   const fileName = videoFileName(url, path);
-  const run = {isCurrent, manual, path, fileName, byName: ddpClient.prepareMatch(fileName, null), candidates: []};
+  const run = {isCurrent, manual, path, fileName, byName: ddpClient.prepareMatch(fileName, null), sidebarMatches: []};
   for (const step of steps) {
     if (step.kind === 'local') {
       if (core.status.isNetworkResource) core.osd(t('network_skip_local'));
       else if (loadFirstLocalDanmaku()) return;
       continue;
     }
-    const sources = activeDdpSources.filter(s => s.baseUrl !== '' && (step.source === 'all' || step.source === s.id));
+    const sources = step.source === 'all' ? ddpEndpoints : activeDdpSources.filter(s => s.id === step.source);
     if (!sources.length || !fileName) continue;
     const loaded = await tryNetworkStep(run, step, sources);
     if (loaded || !isCurrent()) return;
   }
   if (!manual) danmakuNotFound();
-  if (run.error && !run.candidates.length) core.osd(t('ddp_load_failed'));
-  else if (manual && !run.candidates.length) core.osd(t('ddp_no_match'));
+  if (run.error && !run.sidebarMatches.length) core.osd(t('ddp_load_failed'));
+  else if (manual && !run.sidebarMatches.length) core.osd(t('ddp_no_match'));
+}
+
+function ddpFileEntry(path, {episodeId, animeTitle, episodeTitle, fresh, source}) {
+  const displayName = (animeTitle || source.name) + ' - ' + (episodeTitle || '') + (fresh ? '' : t('cache_stale')) + ' 🌐';
+  return {path, filename: displayName, relativePath: source.name + ' #' + episodeId,
+    type: 'DDP', sourceName: source.baseUrl === null ? '' : source.name};
 }
 
 function ddpUpsertFileListEntry(episodeId, animeTitle, episodeTitle, converted, fresh, source) {
   var virtualPath = ddpClient.episodePath(episodeId, source.baseUrl);
-  const displayName = (animeTitle || source.name) + ' - ' + (episodeTitle || '') + (fresh ? '' : t('cache_stale')) + ' 🌐';
+  const episode = {episodeId, animeTitle, episodeTitle, fresh, source};
+  listedEpisodes.set(virtualPath, episode);
   let doc = converted && converted.sourceType ? converted : parseDanmakuSource(converted, virtualPath, 'dandanplay');
   danmakuCache[virtualPath] = Object.freeze(Object.assign({}, doc, {path: virtualPath}));
 
   let files = pluginState.danmakuFileList.jsonFiles;
   // Keep the protocol type for local-file filtering. Only the official
   // service uses the DDP badge, including when replaying cached comments.
-  const entry = {path: virtualPath, filename: displayName, relativePath: source.name + ' #' + episodeId,
-    type: 'DDP', sourceName: source.baseUrl === null ? '' : source.name};
+  const entry = ddpFileEntry(virtualPath, episode);
   const index = files.findIndex(item => item.path === virtualPath);
   const next = files.slice();
   next[index < 0 ? files.length : index] = entry;
@@ -1257,36 +1276,26 @@ async function fetchDdpComments(source, episodeId) {
   return converted;
 }
 
-function acceptDdpComments(source, match, converted, forceLoad) {
+function acceptDdpComments(source, match, converted, matchType) {
   const {episodeId, animeTitle, episodeTitle} = match;
   const cachedAt = Date.now();
-  const matchType = pluginState.dandanplayState.matchType;
-  videoCaches.set(source, {episodeId, animeTitle, episodeTitle, source, cachedAt, matchType, stale: false, document: converted});
+  videoCaches.set(source.baseUrl, {episodeId, animeTitle, episodeTitle, source, cachedAt, matchType, stale: false, document: converted});
   ddpSaveVideoCache(currentVideoUrl, episodeId, animeTitle, episodeTitle, converted, cachedAt, source.baseUrl, matchType);
   commitDdpState({status: 'loaded', error: ''});
   ddpSyncState();
-  ddpAddToFileListAndLoad(episodeId, animeTitle, episodeTitle, converted, forceLoad, true, source);
-}
-
-function selectEpisode(episode, matchType = 'filename') {
-  if (!episode || !isDdpId(episode.episodeId)) return;
-  ddpLoadComments(episode.episodeId, episode.animeTitle, episode.episodeTitle, true,
-    DDP_LOAD_ORIGIN.MANUAL, episode.sourceId, matchType);
+  ddpAddToFileListAndLoad(episodeId, animeTitle, episodeTitle, converted, true, true, source);
 }
 
 // Explicit episode selections always stay on the originating server.
-async function ddpLoadComments(episodeId, animeTitle, episodeTitle, forceLoad, origin, id, matchType = 'filename') {
-  if (awaitingFileLoaded || syncDdpSources()) return;
-  const source = sourceForSelection(id);
+async function selectEpisode(episode, matchType = 'filename') {
+  if (!episode || !isDdpId(episode.episodeId) || awaitingFileLoaded || syncDdpSources()) return;
+  const source = sourceForSelection(episode.sourceId);
   if (!source) return;
-  const isCurrent = startDdpRequest(origin, currentVideoUrl, danmakuLoadGeneration);
-  commitDdpState({status: 'loading', episodeId, sourceId: ddpSourceId(source), matchType, error: ''});
-  ddpSyncState();
+  const isCurrent = startDdpRequest(DDP_LOAD_ORIGIN.MANUAL, currentVideoUrl, danmakuLoadGeneration);
+  showDdpState({status: 'loading', episodeId: episode.episodeId, sourceId: ddpSourceId(source), matchType, error: ''});
   try {
-    const converted = await fetchDdpComments(source, episodeId);
-    if (!isCurrent()) return;
-    if (origin !== DDP_LOAD_ORIGIN.MANUAL && !pluginState.danmakuEnabled) forceLoad = false;
-    acceptDdpComments(source, {episodeId, animeTitle, episodeTitle}, converted, forceLoad);
+    const converted = await fetchDdpComments(source, episode.episodeId);
+    if (isCurrent()) acceptDdpComments(source, episode, converted, matchType);
   } catch (err) {
     if (isCurrent()) finishDdpFailure(sourceError(source, err), t('ddp_load_failed'));
   }
@@ -1304,27 +1313,61 @@ function loadDdpCache(cached, matchType) {
 }
 
 function getVideoCache(source, notify = true) {
-  const firstRead = !videoCaches.has(source);
+  const firstRead = !videoCaches.has(source.baseUrl);
   if (firstRead) {
     const stored = ddpReadVideoCache(currentVideoUrl, source.baseUrl);
-    videoCaches.set(source, stored && stored.document.comments.length ? Object.assign(stored, {source}) : null);
+    videoCaches.set(source.baseUrl, stored && stored.document.comments.length ? Object.assign(stored, {source}) : null);
   }
-  const cached = videoCaches.get(source);
+  const cached = videoCaches.get(source.baseUrl);
   if (!cached) return null;
   const stale = ddpClientModule.isDdpCacheStale(cached.cachedAt);
-  if (firstRead || cached.stale !== stale) {
+  if (firstRead || cached.stale !== stale || !listedEpisodes.has(ddpClient.episodePath(cached.episodeId, source.baseUrl))) {
     cached.stale = stale;
     ddpUpsertFileListEntry(cached.episodeId, cached.animeTitle, cached.episodeTitle, cached.document, !stale, source);
     if (notify) sidebarPostMessage('danmaku-file-list', pluginState.danmakuFileList);
   }
-  return cached;
+  // Equal URLs share a disk cache but the chosen row owns the label and ID.
+  return cached.source === source ? cached : Object.assign({}, cached, {source});
 }
 
-// Only the manual file list needs every enabled source's cache. Without a
-// sidebar, a local hit or empty list can skip all network cache reads.
+function cancelCacheList() {
+  if (cacheListTimer !== null) clearTimeout(cacheListTimer);
+  cacheListTimer = null;
+}
+
 function listCachedFiles() {
-  if (!currentVideoUrl || awaitingFileLoaded || videoDiscoveryTimer !== null) return;
-  for (const source of activeDdpSources) getVideoCache(source, false);
+  cancelCacheList();
+  if (!sidebarVisible || !currentVideoUrl || awaitingFileLoaded || videoDiscoveryTimer !== null) return;
+  for (const source of ddpEndpoints) getVideoCache(source, false);
+}
+
+function refreshCachedSources() {
+  const list = pluginState.danmakuFileList;
+  const enabled = new Map(ddpEndpoints.map(source => [source.baseUrl, source]));
+  for (const url of videoCaches.keys()) {
+    if (!enabled.has(url)) videoCaches.delete(url);
+  }
+  const jsonFiles = list.jsonFiles.flatMap(entry => {
+    const episode = listedEpisodes.get(entry.path);
+    if (!episode) return [entry];
+    const {baseUrl, id} = episode.source;
+    if (enabled.has(baseUrl)) {
+      // Keep the selected alias while enabled, otherwise use the first remaining row.
+      episode.source = activeDdpSources.find(s => s.id === id && s.baseUrl === baseUrl) || enabled.get(baseUrl);
+      return [ddpFileEntry(entry.path, episode)];
+    }
+    listedEpisodes.delete(entry.path);
+    // A disabled source disappears immediately, without interrupting playback.
+    if (!list.selectedPaths.includes(entry.path)) delete danmakuCache[entry.path];
+    return [];
+  });
+  if (jsonFiles.length !== list.jsonFiles.length || listedEpisodes.size) {
+    commitState({danmakuFileList: Object.assign({}, list, {jsonFiles})}, false);
+  }
+  if (sidebarVisible) {
+    listCachedFiles();
+    sidebarPostMessage('danmaku-file-list', pluginState.danmakuFileList);
+  }
 }
 
 function updateOverlayOpacity() {
@@ -1386,6 +1429,8 @@ function beginVideoReset(resetOffset, skipOverlayClear) {
   previewPausedSeek = false;
   danmakuCache = Object.create(null);
   videoCaches.clear();
+  listedEpisodes.clear();
+  cancelCacheList();
   projectionCache = null;
   lastOverlayProjection = null;
   currentVideoUrl = null;
@@ -1416,9 +1461,11 @@ function loadDanmakuForVideo(url, resetOffset) {
   // This is a scheduling boundary, not a WebView readiness timeout.
   videoDiscoveryTimer = setTimeout(function () {
     if (loadGeneration !== danmakuLoadGeneration || currentVideoUrl !== url) return;
-    videoDiscoveryTimer = null;
     // Preserve an explicit operation while still listing local files.
     let activate = !pluginState.danmakuFileList.selectedPaths.length && requestGeneration === ddpRequestGeneration;
+    // Keep cache enumeration deferred until discovery has tried the first step.
+    syncDdpSources();
+    videoDiscoveryTimer = null;
     discoverDanmakuForVideo(url, loadGeneration, activate);
     if (overlayReady && loadedDanmakuVideoUrl !== currentVideoUrl) overlayPostMessage('toggle-danmaku', toggleSnapshot());
     syncPlaybackObservers();
@@ -1442,14 +1489,22 @@ function discoverDanmakuForVideo(url, loadGeneration, activate) {
     }});
   }
 
-  syncDdpSources();
-  if (sidebarRequestedState) listCachedFiles();
-
   sidebarPostMessage("danmaku-file-list", pluginState.danmakuFileList);
   sendDanmakuFilterInfo();
   notifyBrowserDataChanged();
 
   if (activate !== false) runLoadSteps(url, loadGeneration);
+  if (!sidebarVisible) return;
+  // Give an immediately selected local file the first turn. A hidden sidebar
+  // will request its caches when it becomes visible again.
+  const refresh = () => {
+    if (!sidebarVisible || loadGeneration !== danmakuLoadGeneration) return;
+    const before = pluginState.danmakuFileList;
+    listCachedFiles();
+    if (before !== pluginState.danmakuFileList) sidebarPostMessage('danmaku-file-list', pluginState.danmakuFileList);
+  };
+  if (pluginState.danmakuFileList.selectedPaths.length) cacheListTimer = setTimeout(refresh, 0);
+  else refresh();
 }
 
 // All source selections share this entry. Switch only after a successful read;
@@ -1903,8 +1958,17 @@ function registerSidebarHandlers() {
     }
   });
 
-  sidebarOnMessage("request-state", function () {
-    sidebarRequestedState = true;
+  sidebarOnMessage('sidebar-visibility', function (data) {
+    if (typeof data.visible !== 'boolean') return;
+    sidebarVisible = data.visible;
+    if (!sidebarVisible) return cancelCacheList();
+    if (syncDdpSources()) return;
+    listCachedFiles();
+    sidebarPostMessage('danmaku-file-list', pluginState.danmakuFileList);
+  });
+
+  sidebarOnMessage("request-state", function (data) {
+    sidebarVisible = data.visible !== false;
     const resetSearch = syncDdpSources(false);
     listCachedFiles();
     sidebarPostMessage('danmaku-state', stateSnapshot());
@@ -1914,7 +1978,12 @@ function registerSidebarHandlers() {
   });
 
   sidebarOnMessage("select-danmaku-file", function (data) {
-    if (typeof data.path === 'string' && data.path) loadDanmakuFile(data.path, { enableDanmaku: true, userSelection: true });
+    if (typeof data.path !== 'string' || !data.path) return;
+    if (data.path.startsWith('dandanplay://')) {
+      syncDdpSources();
+      if (!listedEpisodes.has(data.path)) return;
+    }
+    loadDanmakuFile(data.path, { enableDanmaku: true, userSelection: true });
   });
 
   sidebarOnMessage("danmaku-file-add", chooseDanmakuFile);
@@ -1930,7 +1999,7 @@ function registerSidebarHandlers() {
     ddpBangumiGeneration += 1;
     // Publish each completed batch without waiting for slower servers.
     // Only display names and opaque source IDs can cross the sidebar bridge.
-    const sources = activeDdpSources;
+    const sources = ddpEndpoints;
     const pending = new Set(sources);
     function reportProgress(animes) {
       sidebarPostMessage('dandanplay-search-progress', {

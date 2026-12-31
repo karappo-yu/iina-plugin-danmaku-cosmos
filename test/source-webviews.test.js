@@ -10,6 +10,7 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 function page(file) {
   const html = read(file);
   const document = {documentElement: {}, body: {}, addEventListener(name, fn) { this[name] = fn; }};
+  document.activeElement = document.body;
   function element(tag) {
     let value = '';
     let text = '';
@@ -19,18 +20,30 @@ function page(file) {
       get lastElementChild() { return this.children.at(-1); },
       set textContent(next) { text = String(next); this.replaceChildren(next); },
       get textContent() { return text; },
-      get value() { return value; },
+      get value() {
+        if (this.tagName === 'SELECT' && !this.children.some(child => child.value === value)) return '';
+        return value;
+      },
       set value(text) { value = String(text).replace(/[\r\n]/g, ''); },
       append(...nodes) { this.children.push(...nodes.filter(n => typeof n === 'object')); },
-      replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+      contains(node) { return node === this || this.children.some(child => child.contains(node)); },
+      replaceChildren(...nodes) {
+        if (this.children.some(child => child.contains(document.activeElement))) document.activeElement = document.body;
+        this.children = [];
+        this.append(...nodes);
+      },
       setAttribute(key, val) { this[key] = val; },
       setCustomValidity(message) { this.validationMessage = message; },
-      focus() { document.activeElement = this; },
+      focus() {
+        if (!this.disabled && Object.values(els).some(root => root.contains(this))) document.activeElement = this;
+      },
       scrollIntoView() {},
       querySelector(selector) {
         for (const child of this.children) {
+          if (child.tagName === selector.toUpperCase() || selector === '.' + child.className) return child;
           if (child.tagName === 'INPUT' && (selector === 'input' ||
               (selector === 'input:checked' && child.checked) ||
+              (selector === 'input[type=checkbox]' && child.type === 'checkbox') ||
               (selector === 'input[type=url]' && child.type === 'url'))) return child;
           const hit = child.querySelector(selector);
           if (hit) return hit;
@@ -117,7 +130,7 @@ test('picker accepts the displayed single-line filename by button, double click 
 });
 
 function stepButton(els, index, action) {
-  return els.steps.children[index].firstChild.children.find(button => button.className === action);
+  return els.steps.children[index].querySelector('.' + action);
 }
 
 test('preferences persist an empty order, restore local only, and support repeated network steps', () => {
@@ -128,9 +141,6 @@ test('preferences persist an empty order, restore local only, and support repeat
   els.kind.value = 'filename';
   els.insert.onclick();
   els.insert.onclick();
-  for (const row of els.steps.children.slice(1)) {
-    assert.deepEqual(row.firstChild.children.map(child => child.tagName), ['SPAN', 'SELECT', 'BUTTON', 'BUTTON', 'BUTTON']);
-  }
   stepButton(els, 1, 'up').onclick();
   stepButton(els, 1, 'down').onclick();
   assert.deepEqual(store.values.danmakuLoadOrder, [
@@ -153,10 +163,12 @@ test('legacy booleans migrate once, preserving hash providers and picker opt-in'
     const {store} = runPreferences('en', {dandanplayAutoNetwork: true, dandanplayMatchPicker: picker,
       dandanplaySources: [{enabled: true, url: 'http://localhost'}, {enabled: true, useHash: true, url: 'http://localhost:8'},
         {enabled: false, useHash: true}, {official: true, enabled: true}]});
+    const source = store.values.dandanplaySources[1].id;
+    assert.match(source, /^custom-/);
     assert.deepEqual(store.values.danmakuLoadOrder, [
-      {kind: 'hash', source: 'legacy-1'}, {kind: 'hash', source: 'official'},
+      {kind: 'hash', source}, {kind: 'hash', source: 'official'},
       ...(picker ? [{kind: 'filename', source: 'all'}] : []), {kind: 'local'}]);
-    assert.equal(store.writes.length, 1);
+    assert.deepEqual(store.writes.map(([key]) => key), ['dandanplaySources', 'danmakuLoadOrder']);
     assert.deepEqual(runPreferences('en', store.values).store.writes, []);
   }
   const bad = runPreferences('en', {dandanplayAutoNetwork: 'true', dandanplayMatchPicker: true});
@@ -168,10 +180,9 @@ test('custom source references survive edits and never expose token paths in the
   els.add.onclick();
   const row = els.sources.lastElementChild;
   const url = row.querySelector('input[type=url]');
-  const controls = row.firstChild.children;
-  assert.deepEqual(controls.map(input => input.type || input.className), ['checkbox', 'name', 'url', 'remove']);
-  controls[1].value = 'danmu_api';
-  controls[1].oninput();
+  const name = row.querySelector('.name');
+  name.value = 'danmu_api';
+  name.oninput();
   assert.equal(document.activeElement, url);
   assert.ok(url.validationMessage);
   url.value = 'http://[::1]:9321/MyToken';
@@ -179,23 +190,22 @@ test('custom source references survive edits and never expose token paths in the
   assert.equal(url.validationMessage, '');
   els.insert.onclick();
   const id = store.values.dandanplaySources[1].id;
-  const select = els.steps.lastElementChild.firstChild.children[1];
-  assert.equal(select.children[1].value, id);
-  assert.equal(select.children[1].textContent, 'danmu_api');
+  const select = els.steps.lastElementChild.querySelector('select');
+  assert.equal(select.children.find(o => o.value === id).textContent, 'danmu_api');
   select.value = id;
   select.onchange();
   assert.match(els.steps.lastElementChild.lastElementChild.textContent, /danmu_api/);
   assert.doesNotMatch(JSON.stringify(store.values.danmakuLoadOrder), /MyToken/);
-  const enable = row.firstChild.firstChild;
+  const enable = row.querySelector('input[type=checkbox]');
   enable.checked = false;
   enable.onchange();
-  assert.equal(els.steps.lastElementChild.firstChild.children[1].lastElementChild.disabled, true);
+  assert.equal(els.steps.lastElementChild.querySelector('select').children.find(o => o.value === id).disabled, true);
   assert.equal(store.values.danmakuLoadOrder[1].source, id);
   enable.checked = true;
   enable.onchange();
   const reopened = runPreferences('en', store.values);
-  assert.equal(reopened.els.steps.lastElementChild.firstChild.children[1].value, id);
-  reopened.els.sources.lastElementChild.firstChild.lastElementChild.onclick();
+  assert.equal(reopened.els.steps.lastElementChild.querySelector('select').value, id);
+  reopened.els.sources.lastElementChild.querySelector('.remove').onclick();
   assert.deepEqual(reopened.store.values.danmakuLoadOrder, [{kind: 'local'}]);
   assert.equal(reopened.store.values.dandanplaySources.length, 1);
 });
@@ -208,5 +218,81 @@ test('preferences localize order controls and remove the old switches', () => {
     for (const key of ['priority','insert','reset','manual','heading','add']) assert.ok(els[key].textContent);
     assert.equal(els.kind.children.length, 3);
     for (const option of els.kind.children) assert.ok(option.textContent);
+  }
+});
+
+test('moving, changing sources and deleting steps keep focus on an enabled control', () => {
+  const {els, document, store} = runPreferences('zh-CN', {
+    dandanplaySources: [{official: true, enabled: true}, {id: 'custom-a', enabled: true, url: 'http://localhost'}],
+    danmakuLoadOrder: [{kind: 'hash', source: 'official'}, {kind: 'local'}, {kind: 'filename', source: 'all'}]
+  });
+  const down = stepButton(els, 0, 'down');
+  down.focus();
+  down.onclick();
+  assert.equal(document.activeElement, stepButton(els, 1, 'down'));
+  document.activeElement.onclick();
+  assert.equal(document.activeElement, stepButton(els, 2, 'up'));
+  document.activeElement.onclick();
+  assert.equal(document.activeElement, stepButton(els, 1, 'up'));
+  document.activeElement.onclick();
+  assert.equal(document.activeElement, stepButton(els, 0, 'down'));
+  const menu = els.steps.firstChild.querySelector('select');
+  menu.focus();
+  for (const id of ['custom-a', 'official']) {
+    menu.value = id;
+    menu.onchange();
+    assert.equal(document.activeElement, menu);
+    assert.equal(store.values.danmakuLoadOrder[0].source, id);
+    assert.equal(els.steps.firstChild.querySelector('p').hidden, id === 'official');
+  }
+  for (const i of [1, 1, 0]) {
+    const remove = stepButton(els, i, 'remove');
+    remove.focus();
+    remove.onclick();
+    const count = store.values.danmakuLoadOrder.length;
+    assert.equal(document.activeElement, count ? stepButton(els, Math.min(i, count - 1), 'remove') : els.kind);
+  }
+});
+
+test('equivalent enabled rows remain selectable, disabled aliases stay disabled and migration persists IDs', () => {
+  const rows = [{enabled: true, name: 'A', url: 'http://localhost/tok'},
+    {enabled: true, name: 'B', useHash: true, url: 'http://localhost/tok/api/v2'}];
+  const {els, store} = runPreferences('en', {dandanplaySources: rows, dandanplayAutoNetwork: true});
+  const secondId = store.values.dandanplaySources[1].id;
+  const menu = els.steps.firstChild.querySelector('select');
+  assert.equal(menu.value, secondId);
+  assert.deepEqual(menu.children.filter(o => !o.disabled).map(o => o.textContent), ['A', 'B']);
+  assert.equal(store.values.danmakuLoadOrder[0].source, secondId);
+  els.kind.value = 'filename';
+  els.insert.onclick();
+  const next = els.steps.lastElementChild.querySelector('select');
+  next.value = secondId;
+  next.onchange();
+  assert.equal(store.values.danmakuLoadOrder.at(-1).source, secondId);
+  const reopened = runPreferences('en', {...store.values, dandanplaySources: [...store.values.dandanplaySources].reverse()});
+  assert.equal(reopened.els.steps.firstChild.querySelector('select').value, secondId);
+  assert.deepEqual(reopened.store.writes, []);
+  const legacy = runPreferences('en', {dandanplaySources: rows, danmakuLoadOrder: [{kind: 'hash', source: 'legacy-1'}]});
+  assert.equal(legacy.store.values.danmakuLoadOrder[0].source, legacy.store.values.dandanplaySources[1].id);
+  const disabled = runPreferences('en', {...store.values, dandanplaySources: store.values.dandanplaySources.map(r =>
+    r.id === secondId ? {...r, enabled: false} : r)});
+  assert.ok(disabled.els.steps.firstChild.querySelector('select').children.find(o => o.value === secondId).disabled);
+});
+
+test('migration reserves explicit IDs and saves independent references for missing and duplicate rows', () => {
+  const rows = ['legacy-1', undefined, 'legacy-1'].map((id, index) => ({
+    id, enabled: true, useHash: true, name: 'Row ' + index, url: 'http://localhost:' + (9001 + index)
+  }));
+  const {store} = runPreferences('en', {dandanplaySources: rows, dandanplayAutoNetwork: true});
+  const ids = store.values.dandanplaySources.slice(0, 3).map(row => row.id);
+  assert.equal(ids[0], 'legacy-1');
+  assert.equal(new Set(ids).size, 3);
+  assert.deepEqual(store.values.danmakuLoadOrder.slice(0, 3).map(step => step.source), ids);
+  const reopened = runPreferences('en', {...store.values, dandanplaySources: [...store.values.dandanplaySources].reverse()});
+  assert.deepEqual(reopened.store.writes, []);
+  for (const [i, id] of ids.entries()) {
+    const menu = reopened.els.steps.children[i].querySelector('select');
+    assert.equal(menu.value, id);
+    assert.equal(menu.children.find(item => item.value === id).textContent, 'Row ' + i);
   }
 });
