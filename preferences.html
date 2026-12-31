@@ -192,13 +192,31 @@
         render(rows.length - 1);
         list.lastElementChild.querySelector('input[type=url]').focus();
       };
-      const autoNetwork = document.getElementById('dandanplay-auto-network');
-      const prefBool = value => value === true || value === 1;
-      prefs.get('dandanplayAutoNetwork', value => { autoNetwork.checked = prefBool(value); });
-      autoNetwork.onchange = () => prefs.set('dandanplayAutoNetwork', autoNetwork.checked);
-      const matchPicker = document.getElementById('dandanplay-match-picker');
-      prefs.get('dandanplayMatchPicker', value => { matchPicker.checked = prefBool(value); });
-      matchPicker.onchange = () => prefs.set('dandanplayMatchPicker', matchPicker.checked);
+      function bindToggle(id, preference) {
+        const checkbox = document.getElementById(id);
+        let revision = 0;
+        checkbox.onchange = () => {
+          revision += 1;
+          prefs.set(preference, checkbox.checked);
+        };
+        return () => {
+          const request = ++revision;
+          prefs.get(preference, value => {
+            if (request === revision) checkbox.checked = value === true || value === 1;
+          });
+        };
+      }
+      const refreshAutoNetwork = bindToggle('dandanplay-auto-network', 'dandanplayAutoNetwork');
+      const refreshMatchPicker = bindToggle('dandanplay-match-picker', 'dandanplayMatchPicker');
+      function refreshToggles() {
+        refreshAutoNetwork();
+        refreshMatchPicker();
+      }
+      refreshToggles();
+      window.addEventListener('focus', refreshToggles);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refreshToggles();
+      });
       prefs.get(key, saved => {
         rows = DdpSources.rows(saved);
         render();

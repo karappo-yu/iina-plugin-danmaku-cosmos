@@ -3749,6 +3749,24 @@ test('a failed exact-match download preserves every candidate and its source', a
   assert.equal(h.httpRequests.at(-1).url, seriesApi + 'comment/10');
 });
 
+test('a source failure does not hide the enabled picker when another source returns a candidate', async () => {
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource, officialSource]});
+  h.readyOverlay();
+  h.setVideo('file:///videos/A.mp4');
+  h.rejectNextHttp({statusCode: 503});
+  await flushMicrotasks();
+  h.resolveNextHttp({data: {matches: [{episodeId: 11}]}});
+  await flushMicrotasks();
+  h.runTimers(0);
+  h.readyPicker();
+
+  assert.equal(h.picker.isOpen(), true);
+  assert.equal(h.pickerMessages.at(-1).matches[0].episodeId, 11);
+  assert.deepEqual(loadedComments(h.overlayMessages), []);
+  h.pickerAction('skip');
+  assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
+});
+
 test('an unresponsive source cannot block matching or override later results', async () => {
   const h = createHarness(true, true, {dandanplaySources: [seriesSource, officialSource]});
   h.readyOverlay();

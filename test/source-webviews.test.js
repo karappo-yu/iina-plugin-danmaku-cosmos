@@ -76,10 +76,11 @@ function createPrefs(initial = {}) {
 function runPreferences(language, initial) {
   const {document, els, html} = page('preferences.html');
   const store = createPrefs(initial);
-  const context = vm.createContext({document, navigator: {language}, window: {iina: {preferences: store.preferences}}});
+  const window = {iina: {preferences: store.preferences}, addEventListener(name, fn) { this[name] = fn; }};
+  const context = vm.createContext({document, navigator: {language}, window});
   vm.runInContext(read('ddp-sources.js'), context);
   vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], context);
-  return {document, els, html, store};
+  return {document, els, html, store, window};
 }
 
 test('picker accepts the displayed single-line filename by button, double click and Return', () => {
@@ -185,6 +186,38 @@ test('preferences toggles initialize from stored values and persist booleans for
   assert.equal(els.add.disabled, false);
   assert.equal(els.sources.children.length, 1);
   assert.deepEqual([...new Set(store.reads)].sort(), ['dandanplayAutoNetwork', 'dandanplayMatchPicker', 'dandanplaySources']);
+});
+
+test('preferences refresh network toggles on focus and visibility without saving old values', () => {
+  const {document, els, store, window} = runPreferences('en', {});
+  const autoBox = els['dandanplay-auto-network'];
+  const pickerBox = els['dandanplay-match-picker'];
+  store.values.dandanplayAutoNetwork = true;
+  store.values.dandanplayMatchPicker = true;
+  window.focus();
+  assert.equal(autoBox.checked, true);
+  assert.equal(pickerBox.checked, true);
+
+  store.values.dandanplayAutoNetwork = false;
+  store.values.dandanplayMatchPicker = false;
+  document.hidden = true;
+  document.visibilitychange();
+  assert.equal(autoBox.checked, true);
+  document.hidden = false;
+  document.visibilitychange();
+  assert.equal(autoBox.checked, false);
+  assert.equal(pickerBox.checked, false);
+  assert.deepEqual(store.writes, []);
+
+  const pending = [];
+  store.preferences.get = (key, reply) => pending.push({value: store.values[key], reply});
+  window.focus();
+  autoBox.checked = true;
+  autoBox.onchange();
+  window.focus();
+  for (const {value, reply} of pending.reverse()) reply(value);
+  assert.equal(autoBox.checked, true);
+  assert.deepEqual(store.writes, [['dandanplayAutoNetwork', true]]);
 });
 
 test('preferences network toggles render localized labels and hints above the source list', () => {
