@@ -16,6 +16,7 @@
     input[type=url] { min-width: 0; flex: 2; }
     select { font: inherit; min-width: 0; max-width: 100%; }
     .controls { margin: 6px 0 16px; flex-wrap: wrap; }
+    #filenameNotice { flex: 0 0 100%; margin: 0; }
     #kind { flex: 1; width: 0; }
     #steps select { width: clamp(10em, 36%, 16em); max-width: 42%; text-overflow: ellipsis; }
     #steps .name { overflow-wrap: anywhere; }
@@ -37,6 +38,7 @@
   <div class="list" id="steps" role="group" aria-labelledby="loading"></div>
   <div class="line controls">
     <select id="kind" disabled></select><button id="insert" disabled></button>
+    <p class="small" id="filenameNotice" role="status" hidden></p>
   </div>
   <header><strong id="heading"></strong><button id="add" disabled></button></header>
   <p class="small" id="manual"></p>
@@ -51,6 +53,7 @@
           loading: 'Automatic loading', insert: 'Add step', reset: 'Restore default',
           used: 'Already added', duplicate: 'Duplicate, skipped', noSource: 'No sources', remaining: 'Remaining enabled sources',
           priority: 'Try each step in order. Stop on success. Skip unavailable sources and continue after failure or cancellation.',
+          filenameNotice: 'With online filename matching, IINA may look up every video you open. If it finds matches, the episode picker opens even for videos that don’t need danmaku.',
           local: 'Local filename or episode', hash: 'Online hash match', filename: 'Online filename match · choose episode',
           empty: 'Automatic loading is off. Manual loading is still available.', all: 'All enabled sources',
           manual: 'Manual match and search use enabled sources.', unavailable: 'Unavailable',
@@ -66,6 +69,7 @@
           loading: '弹幕自动加载', insert: '添加方式', reset: '恢复默认',
           used: '已添加', duplicate: '重复，已跳过', noSource: '暂无可用源', remaining: '其余已启用的源',
           priority: '从上到下依次尝试，成功后停止。失败、取消选集或源不可用时继续下一项。',
+          filenameNotice: '添加「网络文件名匹配」后，IINA 每次打开视频都可能联网匹配。即使视频不需要弹幕，找到候选时也会弹出选集窗口。',
           local: '本地文件名匹配（含集数）', hash: '网络 Hash 匹配', filename: '网络文件名匹配（弹窗选集）',
           empty: '自动加载已关闭，仍可手动加载。', all: '全部已启用的源',
           manual: '侧边栏的手动匹配和搜索使用已启用的源。', unavailable: '不可用',
@@ -81,6 +85,7 @@
           loading: 'コメントの自動読み込み', insert: '追加', reset: '初期設定に戻す',
           used: '追加済み', duplicate: '重複のためスキップ', noSource: '取得先なし', remaining: '残りの有効な取得先',
           priority: '上から順に試し、読み込めたら終了します。失敗、選択のキャンセル、取得先が無効の場合は次に進みます。',
+          filenameNotice: '「オンラインのファイル名照合」を追加すると、IINA で動画を開くたびに照合が行われる場合があります。コメントが不要な動画でも、候補が見つかると話数の選択画面が開きます。',
           local: 'ローカルのファイル名・話数', hash: 'オンラインのハッシュ照合', filename: 'オンラインのファイル名照合（話数を選択）',
           empty: '自動読み込みはオフです。手動で読み込めます。', all: '有効な取得先すべて',
           manual: '手動照合と検索は有効な取得先を使います。', unavailable: '利用不可',
@@ -96,7 +101,7 @@
       const labels = translations[lang] || translations.en;
       if (translations[lang]) document.documentElement.lang = lang;
       const el = id => document.getElementById(id);
-      for (const id of ['loading', 'priority', 'insert', 'reset', 'heading', 'add', 'manual', 'example', 'access']) {
+      for (const id of ['loading', 'priority', 'filenameNotice', 'insert', 'reset', 'heading', 'add', 'manual', 'example', 'access']) {
         el(id).textContent = labels[id];
       }
       const list = el('sources');
@@ -150,6 +155,7 @@
         return {kind: method, source: source.id};
       }
       function updateAddButton() {
+        el('filenameNotice').hidden = kind.value !== 'filename' && !steps.some(step => step.kind === 'filename');
         insert.disabled = !nextStep(kind.value);
         insert.textContent = !insert.disabled ? labels.insert :
           kind.value !== 'local' && !sources.length ? labels.noSource : labels.used;

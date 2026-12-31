@@ -402,3 +402,22 @@ test('an unavailable custom source uses a trimmed name or the localized fallback
     assert.equal(item.disabled, true);
   }
 });
+
+test('filename matching warns before adding and while configured, even after reopening preferences', () => {
+  for (const [lang, message] of [['zh-CN', /不需要弹幕.*弹出选集窗口/], ['en', /episode picker/], ['ja', /話数の選択画面/]]) {
+    const {els, store} = runPreferences(lang);
+    assert.equal(els.filenameNotice.hidden, true);
+    els.kind.value = 'filename';
+    els.kind.onchange();
+    assert.equal(els.filenameNotice.hidden, false);
+    assert.match(els.filenameNotice.textContent, message);
+    els.insert.onclick();
+    els.kind.value = 'hash';
+    els.kind.onchange();
+    assert.equal(els.filenameNotice.hidden, false);
+    const reopened = runPreferences(lang, store.values).els;
+    assert.equal(reopened.filenameNotice.hidden, false);
+    stepButton(reopened, 1, 'remove').onclick();
+    assert.equal(reopened.filenameNotice.hidden, true);
+  }
+});
