@@ -5033,20 +5033,21 @@ test('mixed explicit and missing IDs target both distinct servers exactly once d
   assert.deepEqual(h.httpRequests.map(r => r.url), [movieApi + 'match', seriesApi + 'match']);
 });
 
-test('repeated hash steps merge candidates by source and episode while retaining different sources', async () => {
+test('a saved duplicate hash step makes no second request and distinct servers keep their own candidates', async () => {
   const h = createHarness(true, false, {
     dandanplaySources: [officialSource, {...seriesSource, id: 'custom-series'}],
     danmakuLoadOrder: [hashStep, hashStep, {kind: 'hash', source: 'custom-series'}]
   });
   h.setVideo('file:///videos/C.mp4');
   await flushMicrotasks();
-  for (const episodeId of [11, '11', 11]) {
-    h.resolveNextHttp({data: {matches: [{episodeId}]}});
+  for (const url of [officialApi, seriesApi]) {
+    assert.equal(h.httpRequests.at(-1).url, url + 'match');
+    h.resolveNextHttp({data: {matches: [{episodeId: 11}, {episodeId: '11'}]}});
     await flushMicrotasks();
   }
   const status = h.sidebarMessages.findLast(m => m.name === 'dandanplay-status').data;
   assert.deepEqual(status.matches.map(m => [m.sourceName, Number(m.episodeId)]), [['DanDanPlay', 11], ['Series', 11]]);
-  assert.equal(h.httpRequests.length, 3);
+  assert.equal(h.httpRequests.length, 2);
 });
 
 function cachedEpisode(matchType) {
@@ -5209,4 +5210,22 @@ test('changing enabled aliases relabels a shared cache without reading it again 
   assert.deepEqual(h.fileReads, ['/videos/A.xml', cache]);
   assert.equal(loadedComments(h.overlayMessages).length, 2);
   assert.equal(h.context.getCurrentProjection().formatted[0].content, 'cached nine');
+});
+
+test('old overlapping steps query each endpoint once per method, respecting the first chosen alias', async () => {
+  const h = createHarness(true, false, {dandanplaySources: [...aliasRows, officialSource], danmakuLoadOrder: [
+    {kind: 'hash', source: 'custom-b'}, {kind: 'hash', source: 'custom-a'},
+    {kind: 'filename', source: 'custom-a'}, filenameStep, filenameStep, {kind: 'filename', source: 'official'}
+  ]});
+  h.setVideo('file:///videos/C.mp4');
+  await flushMicrotasks();
+  for (const [api, method, label] of [[movieApi, 'hashAndFileName', 'B'], [movieApi, 'fileNameOnly', 'A'],
+    [officialApi, 'fileNameOnly', 'DanDanPlay']]) {
+    assert.equal(h.httpRequests.at(-1).url, api + 'match');
+    assert.equal(h.matchBodies.at(-1).matchMode, method);
+    assert.equal(h.sidebarMessages.findLast(m => m.name === 'dandanplay-status').data.sourceName, label);
+    h.resolveNextHttp({data: {matches: []}});
+    await flushMicrotasks();
+  }
+  assert.equal(h.httpRequests.length, 3);
 });

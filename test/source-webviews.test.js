@@ -133,23 +133,29 @@ function stepButton(els, index, action) {
   return els.steps.children[index].querySelector('.' + action);
 }
 
-test('preferences persist an empty order, restore local only, and support repeated network steps', () => {
+test('preferences allow each method once for a single source, persist an empty order and restore local only', () => {
   const {els, store} = runPreferences('zh-CN');
   assert.deepEqual(store.values.danmakuLoadOrder, [{kind: 'local'}]);
   assert.equal(els.kind.value, 'hash');
   els.insert.onclick();
-  els.kind.value = 'filename';
+  assert.equal(els.insert.disabled, true);
+  assert.equal(els.kind.children.find(o => o.value === 'hash').disabled, true);
   els.insert.onclick();
+  els.kind.value = 'filename';
+  els.kind.onchange();
+  assert.equal(els.insert.disabled, false);
+  els.insert.onclick();
+  assert.equal(els.insert.disabled, true);
   els.insert.onclick();
   stepButton(els, 1, 'up').onclick();
   stepButton(els, 1, 'down').onclick();
   assert.deepEqual(store.values.danmakuLoadOrder, [
     {kind: 'hash', source: 'official'}, {kind: 'filename', source: 'all'},
-    {kind: 'local'}, {kind: 'filename', source: 'all'}
+    {kind: 'local'}
   ]);
   assert.equal(stepButton(els, 0, 'up').disabled, true);
-  assert.equal(stepButton(els, 3, 'down').disabled, true);
-  for (let i = 0; i < 4; i++) stepButton(els, 0, 'remove').onclick();
+  assert.equal(stepButton(els, 2, 'down').disabled, true);
+  for (let i = 0; i < 3; i++) stepButton(els, 0, 'remove').onclick();
   assert.deepEqual(store.values.danmakuLoadOrder, []);
   const reopened = runPreferences('zh-CN', {...store.values, dandanplayAutoNetwork: true});
   assert.match(reopened.els.steps.firstChild.textContent, /已关闭/);
@@ -295,4 +301,79 @@ test('migration reserves explicit IDs and saves independent references for missi
     assert.equal(menu.value, id);
     assert.equal(menu.children.find(item => item.value === id).textContent, 'Row ' + i);
   }
+});
+
+const servers = [
+  {id: 'custom-a', name: 'A', url: 'http://localhost:9001', enabled: true},
+  {id: 'custom-b', name: 'B', url: 'http://localhost:9001/api/v2', enabled: true},
+  {official: true, enabled: true}
+];
+
+test('hash steps default to the official server then unused endpoints, with live reservations after edits', () => {
+  const {els, store, document} = runPreferences('zh-CN', {dandanplaySources: servers});
+  const ids = () => store.values.danmakuLoadOrder.slice(1).map(step => step.source);
+  const menu = i => els.steps.children[i].querySelector('select');
+  const disabled = (i, id) => menu(i).children.find(o => o.value === id).disabled;
+  els.insert.onclick();
+  assert.deepEqual(ids(), ['official']);
+  assert.equal(els.insert.disabled, false);
+  els.insert.focus();
+  els.insert.onclick();
+  assert.equal(document.activeElement, els.kind);
+  assert.equal(els.insert.disabled, true);
+  els.insert.onclick();
+  assert.deepEqual(ids(), ['official', 'custom-a']);
+  assert.ok(disabled(1, 'custom-a') && disabled(1, 'custom-b') && disabled(2, 'official'));
+  menu(2).value = 'official';
+  menu(2).onchange();
+  assert.equal(menu(2).value, 'custom-a');
+  menu(2).value = 'custom-b';
+  menu(2).onchange();
+  assert.deepEqual(ids(), ['official', 'custom-b']);
+  stepButton(els, 1, 'remove').onclick();
+  assert.equal(els.insert.disabled, false);
+  assert.equal(disabled(1, 'official'), false);
+  els.insert.onclick();
+  assert.deepEqual(ids(), ['custom-b', 'official']);
+});
+
+test('all enabled sources covers filename matching only, switching to one server frees the others', () => {
+  const {els, store, document} = runPreferences('en', {dandanplaySources: servers});
+  els.insert.onclick();
+  els.kind.value = 'filename';
+  els.kind.onchange();
+  els.insert.onclick();
+  const menu = els.steps.lastElementChild.querySelector('select');
+  assert.equal(menu.value, 'all');
+  assert.equal(els.insert.disabled, true);
+  menu.focus();
+  menu.value = 'official';
+  menu.onchange();
+  assert.equal(document.activeElement, menu);
+  assert.equal(els.insert.disabled, false);
+  els.insert.onclick();
+  assert.equal(els.insert.disabled, true);
+  assert.deepEqual(store.values.danmakuLoadOrder.slice(1), [{kind: 'hash', source: 'official'},
+    {kind: 'filename', source: 'official'}, {kind: 'filename', source: 'custom-a'}]);
+  for (const row of els.steps.children.slice(2)) {
+    assert.equal(row.querySelector('select').children.find(o => o.value === 'all').disabled, true);
+  }
+});
+
+test('old identical steps collapse once, while temporary URL collisions preserve both editable references', () => {
+  const hash = {kind: 'hash', source: 'custom-b'};
+  const next = {kind: 'hash', source: 'custom-a'};
+  const all = {kind: 'filename', source: 'all'};
+  const {els, store} = runPreferences('zh-CN', {dandanplaySources: servers,
+    danmakuLoadOrder: [hash, all, hash, next, all]});
+  assert.deepEqual(store.values.danmakuLoadOrder, [hash, all, next]);
+  assert.deepEqual(runPreferences('zh-CN', store.values).store.writes, []);
+  const selected = () => els.steps.lastElementChild.querySelector('select').children.find(o => o.value === next.source);
+  assert.match(selected().textContent, /重复/);
+  const url = els.sources.firstChild.querySelector('input[type=url]');
+  url.value = 'http://localhost:9002';
+  url.oninput();
+  assert.equal(selected().disabled, false);
+  assert.equal(selected().textContent, 'A');
+  assert.deepEqual(store.values.danmakuLoadOrder, [hash, all, next]);
 });

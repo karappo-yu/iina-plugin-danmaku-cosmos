@@ -73,8 +73,7 @@ const DdpSources = (() => {
     return sources;
   }
 
-  // Explicit steps target rows. Only operations spanning all servers should
-  // collapse equivalent endpoints, retaining the first enabled row's label.
+  // Queries spanning all servers use the first enabled row's label.
   function uniqueEndpoints(sources) {
     const seen = new Set();
     return sources.filter(source => {
@@ -82,6 +81,20 @@ const DdpSources = (() => {
       seen.add(source.baseUrl);
       return true;
     });
+  }
+
+  // Resolve by row ID first. When two enabled rows share a URL, the earlier
+  // step wins for this method only. Keep both row references editable.
+  function stepOwners(steps, sources) {
+    const owners = {hash: new Map(), filename: new Map()};
+    for (const step of steps) {
+      if (step.kind === 'local') continue;
+      const used = owners[step.kind];
+      for (const {id, baseUrl} of sources) {
+        if ((step.source === 'all' || step.source === id) && !used.has(baseUrl)) used.set(baseUrl, step);
+      }
+    }
+    return owners;
   }
 
   // A missing array means the pre-list preferences are still in use. An
@@ -99,18 +112,21 @@ const DdpSources = (() => {
       return steps;
     }
     const steps = [];
+    const seen = new Set();
     for (const step of saved) {
       if (!step) continue;
       const {kind, source} = step;
-      if (kind === 'local') steps.push({kind});
-      else if (typeof source === 'string' && (kind === 'filename' || (kind === 'hash' && source !== 'all'))) {
-        steps.push({kind, source});
-      }
+      const network = kind === 'filename' || (kind === 'hash' && source !== 'all');
+      if (kind !== 'local' && (!network || typeof source !== 'string')) continue;
+      const key = kind === 'local' ? kind : kind + ':' + source;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      steps.push(kind === 'local' ? {kind} : {kind, source});
     }
     return steps;
   }
 
-  return {rows, normalizeUrl, enabledRows, uniqueEndpoints, loadOrder};
+  return {rows, normalizeUrl, enabledRows, uniqueEndpoints, stepOwners, loadOrder};
 })();
 
 if (typeof module !== 'undefined') module.exports = DdpSources;

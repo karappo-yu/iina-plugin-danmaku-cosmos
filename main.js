@@ -1036,8 +1036,7 @@ function sourceError(source, err) {
   return source.baseUrl === null ? message : source.name + ' · ' + message;
 }
 
-// Keep the first occurrence per source and episode. Separate steps can still
-// repeat a request, and an exact hit on a later attempt can win.
+// A server may return the same episode more than once.
 function uniqueMatches(items) {
   const candidates = new Map();
   for (const item of items) {
@@ -1214,6 +1213,7 @@ async function runLoadSteps(url, loadGeneration, manual = false) {
   if (manual && !activeDdpSources.length) return finishDdpFailure(t('ddp_disabled'), t('ddp_disabled'));
   const steps = manual ? ddpEndpoints.map(source => ({kind: 'manual', source: source.id})) : loadOrder;
   if (!steps.length) return;
+  const owners = manual ? null : ddpSources.stepOwners(steps, activeDdpSources);
   const origin = manual ? DDP_LOAD_ORIGIN.MANUAL : DDP_LOAD_ORIGIN.AUTO;
   const isCurrent = startDdpRequest(origin, url, loadGeneration);
   const path = filePathFromUrl(url);
@@ -1225,7 +1225,9 @@ async function runLoadSteps(url, loadGeneration, manual = false) {
       else if (loadFirstLocalDanmaku()) return;
       continue;
     }
-    const sources = step.source === 'all' ? ddpEndpoints : activeDdpSources.filter(s => s.id === step.source);
+    const pool = step.source === 'all' ? ddpEndpoints : activeDdpSources;
+    const sources = pool.filter(s => (step.source === 'all' || step.source === s.id) &&
+      (manual || owners[step.kind].get(s.baseUrl) === step));
     if (!sources.length || !fileName) continue;
     const loaded = await tryNetworkStep(run, step, sources);
     if (loaded || !isCurrent()) return;

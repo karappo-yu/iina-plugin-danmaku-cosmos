@@ -27,7 +27,7 @@
 - **支持格式**：Niconico XML、Niconico V1 / 旧版 JSON、Bilibili XML
 - **弹幕自动加载** 在 **IINA → 设置 → 插件 → Danmaku Cosmos → ⓘ** 中选择加载方式，点「添加方式」，用 ↑ / ↓ 排序，点 − 删除。默认只加载本地弹幕。清空列表即可关闭自动加载，侧边栏的手动功能仍然可用。
   - 从上到下依次尝试，成功后停止。没有结果、加载失败、源不可用或取消选集时继续下一项。未添加本地匹配时不会自动回退到本地。修改顺序会取消进行中的自动匹配，已加载的弹幕保持不变。
-  - 例如，依次添加「网络 Hash 匹配（弹弹play）」「本地文件名匹配」「网络文件名匹配（danmu_api）」。只有前两项都失败时，才会向 danmu_api 查询候选并弹窗选集。网络方式可重复添加并分别指定源。
+  - 例如，依次添加「网络 Hash 匹配（弹弹play）」「本地文件名匹配」「网络文件名匹配（danmu_api）」。只有前两项都失败时，才会向 danmu_api 查询候选并弹窗选集。同一源可以分别做一次 Hash 匹配和一次文件名匹配。要按顺序匹配多个源，请先把「全部已启用的源」改为单个源，再添加下一步。
   - 升级时，原来关闭自动网络加载的用户保留本地匹配。原来开启的用户按原顺序保留已启用的 Hash 源，开启过选集弹窗时再添加网络文件名匹配，最后尝试本地。原本只在侧边栏显示的文件名候选可通过「网络匹配」手动获取。
   - 缓存目录：`~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
 
@@ -90,7 +90,7 @@ IINA で動画を見ながらコメントを流せるプラグインです。Nic
 - **対応フォーマット**：Niconico XML、Niconico V1 / 旧版 JSON、Bilibili XML
 - **コメントの自動読み込み** は **IINA → 設定 → プラグイン → Danmaku Cosmos → ⓘ** で設定します。方法を選び「追加」を押し、↑ / ↓ で並べ替え、− で削除します。初期設定はローカルのみです。すべて削除しても手動読み込みは使えます。
   - 上から順に試して成功したら終了します。候補なし、失敗、無効な取得先、選択のキャンセル時は次に進みます。ローカルの手順を追加しない限り、ローカルファイルは自動で読み込まれません。順序を変更すると進行中の自動照合を中止し、読み込み済みのコメントは維持します。
-  - 例として、DanDanPlay のハッシュ照合、ローカル、danmu_api のファイル名照合の順に設定すると、最初の 2 つが失敗した場合のみ選択画面が開きます。オンラインの方法は取得先を変えて複数回追加できます。
+  - 例として、DanDanPlay のハッシュ照合、ローカル、danmu_api のファイル名照合の順に設定すると、最初の 2 つが失敗した場合のみ選択画面が開きます。同じ取得先にはハッシュ照合とファイル名照合をそれぞれ 1 回ずつ設定できます。取得先を順番に試すには、「有効な取得先すべて」を個別の取得先に変更してから次の手順を追加します。
   - 旧設定でネットワークの自動読み込みがオフならローカルのみになります。オンなら有効なハッシュ取得先を元の順で使用し、選択画面を有効にしていた場合はファイル名照合を追加して、最後にローカルを試します。以前サイドバーに自動表示されていたファイル名の候補は、手動照合で取得できます。
   - キャッシュの保存先：`~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
 
@@ -153,7 +153,7 @@ An IINA plugin for overlaying danmaku (bullet comments) on videos. Supports loca
 - **Supported formats**: Niconico XML, Niconico V1 / legacy JSON, and Bilibili XML.
 - **Automatic loading** is under **IINA → Settings → Plugins → Danmaku Cosmos → ⓘ**. Choose a method, click **Add step**, reorder with ↑ / ↓ and remove with −. New installations load local files only. Clear the list to disable automatic loading. Manual controls remain available.
   - Steps run from top to bottom and stop at the first success. A miss, failure, unavailable source or canceled picker advances to the next step. Only listed methods run. Editing the order cancels pending automatic matching and leaves loaded comments in place.
-  - For example, add a DanDanPlay hash match, local files, then a danmu_api filename match. The picker opens only if both earlier methods fail and there are candidates. You can repeat either online method with different sources.
+  - For example, add a DanDanPlay hash match, local files, then a danmu_api filename match. The picker opens only if both earlier methods fail and there are candidates. Each source can have one hash match and one filename match. To try servers in sequence, change “All enabled sources” to a single server before adding the next filename step.
   - Upgrades with automatic network matching off start with local files only. If it was on, enabled hash sources keep their order, followed by a filename step if the picker was enabled, then local files. Use the sidebar to request filename suggestions manually.
   - Cache folder: `~/Library/Application Support/com.colliderli.iina/plugins/.data/com.danmaku-cosmos.iina-plugin/danmaku-cache`
 
