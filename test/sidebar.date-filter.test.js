@@ -910,7 +910,7 @@ test('sidebar visibility pauses and resumes watching only on the filter tab', ()
   }
 });
 
-test('idle network status releases a bangumi row whose request was cancelled', () => {
+test('idle network status releases a pending bangumi row only on search reset', () => {
   const h = createSidebar();
   h.elements.get('dandanplay-search-input').value = 'show';
   h.elements.get('dandanplay-search-go-btn').fire('click'); h.flush();

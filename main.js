@@ -979,9 +979,11 @@ function setDdpAutoNetwork(autoNetwork) {
   if (autoNetwork === pluginState.dandanplayAutoNetwork) return;
   commitState({dandanplayAutoNetwork: autoNetwork});
   if (!autoNetwork) {
-    if (isAutomaticDdpLoadPending()) resetDdpLoadState();
+    const pendingAuto = isAutomaticDdpLoadPending();
+    const hadPicker = matchPicker.isActive();
+    if (pendingAuto) resetDdpLoadState();
     else matchPicker.close();
-    scheduleLocalFallback();
+    if (pendingAuto || hadPicker) scheduleLocalFallback();
   }
   ddpSyncState();
 }
@@ -1970,8 +1972,9 @@ function registerSidebarHandlers() {
 
   sidebarOnMessage("dandanplay-search", async function (data) {
     if (typeof data.keyword !== 'string' || !data.keyword.trim()) return;
-    // A preference change discovered here cancels the previous query only.
-    syncDdpSources();
+    // The sidebar has already started this search and may have reused an old ID after reloading.
+    lastDdpSearchId = undefined;
+    if (syncDdpSources(false)) ddpSyncState();
     const searchId = data.searchId;
     lastDdpSearchId = searchId;
     const generation = ++ddpSearchGeneration;

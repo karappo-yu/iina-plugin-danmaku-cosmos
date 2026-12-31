@@ -3620,6 +3620,30 @@ test('a source switch cancels stale search, episode selection and late comment d
   assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
 });
 
+test('a new search can discover changed sources without resetting its sidebar search ID', async () => {
+  for (const searchId of [1, 2]) {
+    const h = createHarness(true, false, {dandanplaySources: [officialSource]});
+    h.emitSidebar('dandanplay-search', {keyword: 'Old', searchId: 1});
+    h.sidebarMessages.length = 0;
+    h.preferences.set('dandanplaySources', [movieSource]);
+
+    // A reloaded sidebar can reuse the previous search ID.
+    h.emitSidebar('dandanplay-search', {keyword: 'New', searchId});
+    assert.deepEqual(h.httpRequests.map(req => req.url), [officialApi + 'search/anime', movieApi + 'search/anime']);
+    const status = h.sidebarMessages.find(m => m.name === 'dandanplay-status');
+    assert.equal(status?.data.hasSources, true);
+    assert.equal(status.data.resetSearch, false);
+    assert.deepEqual(h.sidebarMessages.filter(m => m.name === 'dandanplay-search-result'), []);
+
+    h.resolveNextHttp({data: {animes: [{animeId: 1, animeTitle: 'Old hit'}]}});
+    h.resolveNextHttp({data: {animes: [{animeId: 2, animeTitle: 'New hit'}]}});
+    await flushMicrotasks();
+    const replies = h.sidebarMessages.filter(m => m.name === 'dandanplay-search-result');
+    assert.deepEqual(replies.map(({data}) => [data.searchId, data.error, data.animes.map(a => a.animeTitle)]),
+      [[searchId, null, ['New hit']]]);
+  }
+});
+
 test('IINA host rejection and server errors never echo a custom token to logs or UI', async () => {
   const h = createHarness(true, false, {
     dandanplaySources: [{enabled: true, url: 'https://danmu.example.com/PrivateToken'}]
@@ -3765,6 +3789,36 @@ test('a source failure does not hide the enabled picker when another source retu
   assert.deepEqual(loadedComments(h.overlayMessages), []);
   h.pickerAction('skip');
   assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
+});
+
+test('skipping the picker uses stale cache only after a source error', async () => {
+  for (const outcome of ['error', 'candidate', 'no candidates']) {
+    const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [officialSource, movieSource]});
+    const video = 'file:///videos/C.mp4';
+    h.setFile(ddpCacheFile(video), JSON.stringify({episodeId: 7, cachedAt: Date.now() - 25 * 60 * 60 * 1000,
+      comments: [{t: 100, text: 'cached comments'}]}));
+    h.readyOverlay();
+    h.setVideo(video);
+    await flushMicrotasks();
+    if (outcome === 'error') h.rejectNextHttp({statusCode: 503});
+    else h.resolveNextHttp({data: {matches: []}});
+    await flushMicrotasks();
+    h.resolveNextHttp({data: {matches: outcome === 'no candidates' ? [] : [{episodeId: 11}]}});
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.deepEqual(loadedComments(h.overlayMessages), [], outcome);
+    assert.equal(h.picker.isOpen(), outcome !== 'no candidates', outcome);
+
+    if (h.picker.isOpen()) {
+      h.readyPicker();
+      h.pickerAction('skip');
+      h.runTimers(0);
+    }
+    const loaded = loadedComments(h.overlayMessages);
+    assert.equal(loaded.length, outcome === 'error' ? 1 : 0, outcome);
+    if (outcome === 'error') assert.match(loaded[0], /cached comments/);
+    assert.equal(h.picker.isOpen(), false, outcome);
+  }
 });
 
 test('an unresponsive source cannot block matching or override later results', async () => {
@@ -3918,6 +3972,33 @@ test('turning off automatic loading stops further lookups and restores local pla
   assert.deepEqual(h.httpRequests.map(r => r.url), [officialApi + 'match']);
   assert.equal(loadedComments(h.overlayMessages).length, 1);
   assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
+});
+
+test('turning off automatic loading during a manual episode download does not load local comments', async () => {
+  for (const setting of ['sidebar', 'preferences']) {
+    const h = createHarness(true, true, {dandanplaySources: [officialSource]});
+    h.readyOverlay();
+    h.setVideo('file:///videos/A.mp4');
+    await flushMicrotasks();
+    h.emitSidebar('dandanplay-select-episode', {episodeId: 55});
+    assert.deepEqual(h.httpRequests.map(req => req.url), [officialApi + 'match', officialApi + 'comment/55']);
+
+    if (setting === 'sidebar') h.emitSidebar('dandanplay-set-auto-network', {autoNetwork: false});
+    else {
+      h.preferences.set('dandanplayAutoNetwork', false);
+      h.emitEvent('iina.window-main.changed', true);
+    }
+    h.runTimers(0);
+    assert.equal(h.context.pluginState.dandanplayState.status, 'loading', setting);
+    assert.deepEqual(loadedComments(h.overlayMessages), [], setting);
+    h.resolveHttp(1, commentReply);
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    const loaded = loadedComments(h.overlayMessages);
+    assert.equal(loaded.length, 1, setting);
+    assert.match(loaded[0], /working source/);
+    assert.equal(h.context.pluginState.danmakuFileList.selectedPaths[0], 'dandanplay://55');
+  }
 });
 
 test('cancelling automatic loading leaves manual title and episode queries active', async () => {
