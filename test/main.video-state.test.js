@@ -1700,6 +1700,9 @@ test('a DanDanPlay application error with comments keeps the existing cache', as
   h.resolveNextHttp({statusCode: 200, data: {success: false, comments: [{p: '1,1,16777215,u', m: 'invalid'}]}});
   await flushMicrotasks();
   assert.deepEqual(loadedComments(h.overlayMessages), []);
+  h.emitSidebar('request-state');
+  assert.deepEqual(h.sidebarMessages.findLast(m => m.name === 'danmaku-file-list').data.jsonFiles.map(f => f.path),
+    ['dandanplay://7']);
   h.emitSidebar('select-danmaku-file', {path: 'dandanplay://7'});
   assert.match(loadedComments(h.overlayMessages).at(-1), /cached/);
   assert.equal(h.fileWrites.length, 0);
@@ -4059,6 +4062,7 @@ test('a late automatic reply cannot discard a newer manual search', async () => 
 
 test('custom file badges follow the source through download, relabeling and cache restoration', async () => {
   const h = createHarness(true, true, {dandanplaySources: [seriesSource]});
+  h.emitSidebar('request-state');
   const url = 'file:///videos/C.mp4';
   const files = () => h.sidebarMessages.findLast(m => m.name === 'danmaku-file-list').data.jsonFiles;
   h.setExec(() => Promise.resolve({status: 0, stdout: '0123456789abcdef0123456789abcdef 1243'}));
@@ -5228,4 +5232,79 @@ test('old overlapping steps query each endpoint once per method, respecting the 
     await flushMicrotasks();
   }
   assert.equal(h.httpRequests.length, 3);
+});
+
+test('a filename miss or error keeps earlier hash candidates selectable until a picker has results', async () => {
+  for (const outcome of ['empty', 'error', 'picker']) {
+    const h = createHarness(true, false, {
+      dandanplaySources: [{...seriesSource, id: 'custom-series'}, officialSource],
+      danmakuLoadOrder: [{kind: 'hash', source: 'custom-series'}, {kind: 'filename', source: 'official'}]
+    });
+    const status = () => h.sidebarMessages.findLast(m => m.name === 'dandanplay-status').data;
+    h.setVideo('file:///videos/C.mp4');
+    await flushMicrotasks();
+    h.resolveNextHttp({data: {matches: [{episodeId: 11, animeTitle: 'Earlier'}]}});
+    await flushMicrotasks();
+    assert.equal(h.httpRequests.at(-1).url, officialApi + 'match');
+    const pending = status();
+    if (outcome === 'error') h.rejectNextHttp({statusCode: 503});
+    else h.resolveNextHttp(outcome === 'picker' ? exactMatch : {data: {matches: []}});
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.equal(h.picker.isOpen(), outcome === 'picker');
+    if (outcome === 'picker') {
+      h.readyPicker();
+      h.pickerAction('skip');
+      await flushMicrotasks();
+    }
+    assert.equal(status().status, 'matched', outcome);
+    const episode = outcome === 'picker' ? 9 : 11;
+    assert.deepEqual(status().matches.map(m => m.episodeId), [episode]);
+    assert.deepEqual(pending.matches.map(m => m.episodeId), [11]);
+    h.emitSidebar('dandanplay-select-match', {match: status().matches[0]});
+    assert.equal(h.httpRequests.at(-1).url, (outcome === 'picker' ? officialApi : seriesApi) + 'comment/' + episode);
+  }
+});
+
+test('a hash cache hit publishes only the selected episode without an intermediate unselected list', () => {
+  for (const visible of [true, false]) {
+    const h = createHarness(true, false, {danmakuLoadOrder: [hashStep]});
+    const video = 'file:///videos/C.mp4';
+    h.setFile(ddpCacheFile(video), cachedEpisode('hash'));
+    h.emitSidebar('request-state', {visible});
+    h.readyOverlay();
+    h.setVideo(video);
+    h.runTimers(0);
+    const lists = h.sidebarMessages.filter(m => m.name === 'danmaku-file-list' && m.data.jsonFiles.length);
+    assert.deepEqual(lists.map(m => m.data.selectedPaths), [['dandanplay://9']]);
+    assert.deepEqual(h.httpRequests, []);
+    assert.match(loadedComments(h.overlayMessages)[0], /cached nine/);
+  }
+});
+
+test('a hidden sidebar lists manual, legacy and expired caches only on show without rereading them', async () => {
+  for (const matchType of ['filename', undefined, 'hash']) {
+    const h = createHarness(true, false, {danmakuLoadOrder: [hashStep]});
+    const video = 'file:///videos/C.mp4';
+    const cache = ddpCacheFile(video);
+    const entry = JSON.parse(cachedEpisode(matchType));
+    if (matchType === 'hash') entry.cachedAt -= 25 * 60 * 60 * 1000;
+    h.setFile(cache, JSON.stringify(entry));
+    h.emitSidebar('request-state', {visible: false});
+    h.readyOverlay();
+    h.setVideo(video);
+    await flushMicrotasks();
+    h.resolveNextHttp({data: {matches: []}});
+    await flushMicrotasks();
+    assert.equal(h.context.pluginState.danmakuFileList.jsonFiles.length, 0);
+    assert.ok(!h.sidebarMessages.some(m => m.name === 'danmaku-file-list' && m.data.jsonFiles.length));
+    assert.deepEqual(loadedComments(h.overlayMessages), []);
+    h.emitSidebar('sidebar-visibility', {visible: true});
+    const list = h.sidebarMessages.findLast(m => m.name === 'danmaku-file-list').data;
+    assert.deepEqual(list.jsonFiles.map(f => f.path), ['dandanplay://9']);
+    assert.deepEqual(list.selectedPaths, []);
+    h.emitSidebar('select-danmaku-file', {path: list.jsonFiles[0].path});
+    assert.match(loadedComments(h.overlayMessages)[0], /cached nine/);
+    assert.deepEqual(h.fileReads, [cache]);
+  }
 });

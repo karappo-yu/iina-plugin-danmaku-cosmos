@@ -377,3 +377,28 @@ test('old identical steps collapse once, while temporary URL collisions preserve
   assert.equal(selected().textContent, 'A');
   assert.deepEqual(store.values.danmakuLoadOrder, [hash, all, next]);
 });
+
+test('all sources keeps its remaining label when earlier filename steps cover every enabled server', () => {
+  const {els} = runPreferences('zh-CN', {dandanplaySources: [servers[0], servers[2]],
+    danmakuLoadOrder: [{kind: 'filename', source: 'custom-a'}, {kind: 'filename', source: 'all'}]});
+  const all = index => els.steps.children[index].querySelector('select').children.find(o => o.value === 'all');
+  assert.equal(all(1).textContent, '其余已启用的源');
+  const official = els.sources.lastElementChild.querySelector('input[type=checkbox]');
+  official.checked = false;
+  official.onchange();
+  assert.equal(all(1).textContent, '其余已启用的源 (重复，已跳过)');
+  assert.equal(all(1).disabled, true);
+  stepButton(els, 1, 'up').onclick();
+  assert.equal(all(0).textContent, '全部已启用的源');
+  assert.equal(all(0).disabled, false);
+});
+
+test('an unavailable custom source uses a trimmed name or the localized fallback', () => {
+  for (const row of [{enabled: false, name: '   '}, {url: '', name: '   '}, {enabled: false, name: '  A  '}]) {
+    const {els} = runPreferences('zh-CN', {dandanplaySources: [{...servers[0], ...row}],
+      danmakuLoadOrder: [{kind: 'hash', source: 'custom-a'}]});
+    const item = els.steps.firstChild.querySelector('select').children.find(o => o.value === 'custom-a');
+    assert.equal(item.textContent, row.name.includes('A') ? 'A (不可用)' : '自定义源 (不可用)');
+    assert.equal(item.disabled, true);
+  }
+});

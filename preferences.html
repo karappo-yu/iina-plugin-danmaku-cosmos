@@ -167,7 +167,8 @@
             let name;
             if (item.value === 'all') {
               // Older lists may already have a specific server before “all”.
-              name = current && filenameOwners.size > 1 ? labels.remaining : labels.all;
+              const hasEarlierSource = current && Array.from(filenameOwners).some(owner => owner !== step);
+              name = hasEarlierSource ? labels.remaining : labels.all;
               item.disabled = current ? sources.length > 0 && !filenameOwners.has(step) :
                 steps.some(s => s.kind === 'filename' && s !== step);
             } else {
@@ -192,7 +193,7 @@
         for (const source of sources) option(select, source.id, source.name);
         if (step.source !== 'all' && !sources.some(s => s.id === step.source)) {
           const row = rows.find(r => r.id === step.source);
-          const name = row?.official ? labels.official : row?.name || labels.custom;
+          const name = row?.official ? labels.official : row?.name?.trim() || labels.custom;
           option(select, step.source, name + ' (' + labels.unavailable + ')', true);
         }
         function updateWarning() {

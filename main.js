@@ -1135,12 +1135,12 @@ async function matchFilename(run, sources) {
   const fileName = run.byName.fileName;
   const result = await queryPickerResults(sources, 'matches', fileName);
   if (!run.isCurrent()) return;
-  // A picker starts a new sidebar result set scoped to its own query.
-  run.sidebarMatches = result.items;
   if (!result.items.length) {
     if (result.error) run.error = result.error;
     return;
   }
+  // Only a picker with results replaces the previous sidebar candidates.
+  run.sidebarMatches = result.items;
   showDdpState({status: 'matched', matches: result.items});
   return chooseFilenameMatch(run, sources, fileName, result.items);
 }
@@ -1163,13 +1163,14 @@ async function matchByHashOrManual(run, source) {
 async function tryNetworkStep(run, step, sources) {
   let source = sources[0];
   showDdpState({status: 'matching', sourceId: ddpSourceId(source), episodeId: null,
-    error: '', matches: null, matchType: ''});
+    error: '', matches: run.sidebarMatches.length ? run.sidebarMatches : null, matchType: ''});
   if (step.kind === 'hash') {
     const cached = getVideoCache(source);
     if (cached && !cached.stale && (cached.matchType === 'hash' || cached.matchType === 'server')) {
       loadDdpCache(cached, cached.matchType);
       return true;
     }
+    listVideoCache(cached);
   }
   try {
     const choice = step.kind === 'filename' ? await matchFilename(run, sources) : await matchByHashOrManual(run, source);
@@ -1185,6 +1186,7 @@ async function tryNetworkStep(run, step, sources) {
           loadDdpCache(cached, matchType);
           return true;
         }
+        listVideoCache(cached);
       }
       showDdpState({status: 'loading', episodeId: match.episodeId, sourceId: match.sourceId, matchType,
         matches: run.sidebarMatches});
@@ -1193,8 +1195,8 @@ async function tryNetworkStep(run, step, sources) {
       acceptDdpComments(source, match, converted, matchType);
       return true;
     }
-    // A skipped picker retains its latest (possibly edited) sidebar results.
-    if (step.kind === 'filename' && run.sidebarMatches.length) return false;
+    // Only an explicit skip (null) already has a published picker state.
+    if (choice === null) return false;
   } catch (err) {
     if (!run.isCurrent()) return false;
     run.error = sourceError(source, err);
@@ -1314,22 +1316,27 @@ function loadDdpCache(cached, matchType) {
     cached.document, true, true, cached.source);
 }
 
-function getVideoCache(source, notify = true) {
-  const firstRead = !videoCaches.has(source.baseUrl);
-  if (firstRead) {
+function getVideoCache(source) {
+  if (!videoCaches.has(source.baseUrl)) {
     const stored = ddpReadVideoCache(currentVideoUrl, source.baseUrl);
     videoCaches.set(source.baseUrl, stored && stored.document.comments.length ? Object.assign(stored, {source}) : null);
   }
   const cached = videoCaches.get(source.baseUrl);
   if (!cached) return null;
-  const stale = ddpClientModule.isDdpCacheStale(cached.cachedAt);
-  if (firstRead || cached.stale !== stale || !listedEpisodes.has(ddpClient.episodePath(cached.episodeId, source.baseUrl))) {
-    cached.stale = stale;
-    ddpUpsertFileListEntry(cached.episodeId, cached.animeTitle, cached.episodeTitle, cached.document, !stale, source);
-    if (notify) sidebarPostMessage('danmaku-file-list', pluginState.danmakuFileList);
-  }
+  cached.stale = ddpClientModule.isDdpCacheStale(cached.cachedAt);
   // Equal URLs share a disk cache but the chosen row owns the label and ID.
   return cached.source === source ? cached : Object.assign({}, cached, {source});
+}
+
+// Auto-loaded episodes are published with their selection by loadDanmakuFile.
+// Other caches only need a list entry while the sidebar is visible.
+function listVideoCache(cached, notify = true) {
+  if (!sidebarVisible || !cached) return;
+  const {episodeId, animeTitle, episodeTitle, document, stale, source} = cached;
+  const listed = listedEpisodes.get(ddpClient.episodePath(episodeId, source.baseUrl));
+  if (listed && listed.fresh === !stale) return;
+  ddpUpsertFileListEntry(episodeId, animeTitle, episodeTitle, document, !stale, listed?.source || source);
+  if (notify) sidebarPostMessage('danmaku-file-list', pluginState.danmakuFileList);
 }
 
 function cancelCacheList() {
@@ -1340,7 +1347,7 @@ function cancelCacheList() {
 function listCachedFiles() {
   cancelCacheList();
   if (!sidebarVisible || !currentVideoUrl || awaitingFileLoaded || videoDiscoveryTimer !== null) return;
-  for (const source of ddpEndpoints) getVideoCache(source, false);
+  for (const source of ddpEndpoints) listVideoCache(getVideoCache(source), false);
 }
 
 function refreshCachedSources() {
