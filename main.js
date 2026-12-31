@@ -153,6 +153,7 @@ let previewPausedSeek = false;
 let ddpBangumiGeneration = 0;
 let ddpSourceGeneration = 0;
 let savedDdpSources = JSON.stringify(preferences.get('dandanplaySources') ?? null);
+let lastDdpMatchPickerPref = preferences.get('dandanplayMatchPicker');
 let activeDdpSources = ddpSources.enabled(preferences.get('dandanplaySources'), t('ddp_custom'));
 let lastDdpSearchId;
 var timePosListenerID = null;
@@ -946,9 +947,41 @@ function sourceInfo(source) {
   return {sourceId: ddpSourceId(source), sourceName: activeDdpSources.length > 1 ? source.name : ''};
 }
 
+function scheduleLocalFallback() {
+  setTimeout(() => {
+    if (pluginState.danmakuEnabled && !pluginState.currentDanmakuStatus.isLoaded &&
+        !pluginState.danmakuFileList.selectedPaths.length && videoDiscoveryTimer === null) {
+      loadFirstLocalDanmaku();
+    }
+  }, 0);
+}
+
+function syncDdpSettingToggles() {
+  const autoNetwork = preferences.get('dandanplayAutoNetwork') === true;
+  if (autoNetwork !== pluginState.dandanplayAutoNetwork) {
+    commitState({dandanplayAutoNetwork: autoNetwork});
+    ddpSyncState();
+    if (!autoNetwork) {
+      matchPicker.close();
+      scheduleLocalFallback();
+    }
+  }
+
+  const matchPickerPref = preferences.get('dandanplayMatchPicker');
+  if (matchPickerPref !== lastDdpMatchPickerPref) {
+    lastDdpMatchPickerPref = matchPickerPref;
+    syncPreferencesSoon();
+  }
+  if (matchPickerPref === false && matchPicker.isActive()) {
+    matchPicker.close();
+    scheduleLocalFallback();
+  }
+}
+
 // IINA shares preferences between the settings page and all open players.
 // Recheck at operation boundaries, including after file hashing and HTTP.
 function syncDdpSources(notify = true) {
+  syncDdpSettingToggles();
   // The settings WebView writes to IINA's shared preference dictionary.
   const saved = preferences.get('dandanplaySources');
   const snapshot = JSON.stringify(saved ?? null);
@@ -1178,7 +1211,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
   if (candidates.length) {
     commitDdpState({status: 'matched', matches: candidates});
     ddpSyncState();
-    if (!manual && matchPicker.show({
+    if (!manual && preferences.get('dandanplayMatchPicker') !== false && matchPicker.show({
       fileName: byName.fileName.trim(), matches: candidates, isCurrent,
       singleSourceName: activeDdpSources.length === 1 ? activeDdpSources[0].name : '',
       onMatches(matches) {

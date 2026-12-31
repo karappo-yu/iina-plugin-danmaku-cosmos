@@ -17,6 +17,9 @@
     .hash { margin: 6px 0 0 20px; width: fit-content; }
     input[aria-invalid=true] { outline: 1px solid #d86228; }
     p.small { margin-top: 6px; line-height: 1.4; overflow-wrap: anywhere; }
+    #network-toggles { margin: 8px 0; }
+    .toggle + .toggle { margin-top: 8px; }
+    .toggle p.small { margin: 3px 0 0 22px; }
     .order { font-variant-numeric: tabular-nums; }
   </style>
   <script src="ddp-sources.js"></script>
@@ -24,6 +27,16 @@
 <body>
   <header><strong id="heading"></strong><button id="add" disabled></button></header>
   <p class="small" id="priority"></p>
+  <div id="network-toggles">
+    <div class="toggle">
+      <label class="line" for="dandanplay-auto-network"><input type="checkbox" id="dandanplay-auto-network"><span id="dandanplay-auto-network-label"></span></label>
+      <p class="small" id="dandanplay-auto-network-hint"></p>
+    </div>
+    <div class="toggle">
+      <label class="line" for="dandanplay-match-picker"><input type="checkbox" id="dandanplay-match-picker"><span id="dandanplay-match-picker-label"></span></label>
+      <p class="small" id="dandanplay-match-picker-hint"></p>
+    </div>
+  </div>
   <div id="sources" role="group" aria-labelledby="heading"></div>
   <p class="small" id="example"></p>
   <p class="small secondary" id="access"></p>
@@ -33,6 +46,10 @@
         en: {
           heading: 'Online danmaku sources', add: 'Add server',
           priority: 'Matching tries checked sources from top to bottom. Search includes all checked sources.',
+          autoNetwork: 'Auto-load network danmaku',
+          autoNetworkHint: 'Match and load online danmaku when a video opens. When off, local danmaku loads by default and manual matching still works.',
+          matchPicker: 'Open episode picker when auto-match has no exact result',
+          matchPickerHint: 'When off, filename candidates stay in the sidebar for manual selection and local comments are loaded automatically.',
           official: 'DanDanPlay (official)', custom: 'Custom', enable: 'Enable', up: 'Move up', down: 'Move down',
           remove: 'Remove', url: 'Server URL', invalid: 'Enter a valid HTTP or HTTPS URL.',
           hash: 'Enable hash matching (requires server support). Leave off for danmu_api. It ignores fileHash and may skip episode confirmation.',
@@ -42,6 +59,10 @@
         zh: {
           heading: '网络弹幕源', add: '添加自定义源',
           priority: '按从上到下的顺序匹配，手动搜索会查询所有已勾选的源。',
+          autoNetwork: '自动加载网络弹幕',
+          autoNetworkHint: '打开视频时自动匹配并加载网络弹幕。关闭后默认加载本地弹幕，仍可手动匹配。',
+          matchPicker: '自动匹配无精确结果时弹出选集窗口',
+          matchPickerHint: '关闭后，文件名候选会保留在侧边栏供手动选择，并自动加载本地弹幕。',
           official: '弹弹play 官方', custom: '自定义源', enable: '启用', up: '上移', down: '下移',
           remove: '删除', url: '服务器地址', invalid: '请填写有效的 HTTP 或 HTTPS 地址。',
           hash: '启用 Hash 匹配（需服务端支持）。danmu_api 不校验 fileHash，勾选后可能跳过选集确认。',
@@ -51,6 +72,10 @@
         ja: {
           heading: 'オンラインコメントの取得先', add: '取得先を追加',
           priority: 'チェックした取得先を上から順に照合します。手動検索ではチェックしたすべての取得先を検索します。',
+          autoNetwork: 'ネットワークコメントを自動読み込み',
+          autoNetworkHint: '動画を開いたときにオンラインコメントを自動で照合して読み込みます。オフにするとローカルのコメントを読み込み、手動照合も使えます。',
+          matchPicker: '自動照合で完全一致しないときにエピソード選択を開く',
+          matchPickerHint: 'オフにすると、ファイル名の候補はサイドバーに残って手動で選べ、ローカルのコメントが自動で読み込まれます。',
           official: 'DanDanPlay 公式', custom: 'カスタム', enable: '有効にする', up: '上へ', down: '下へ',
           remove: '削除', url: 'サーバーの URL', invalid: '有効な HTTP または HTTPS の URL を入力してください。',
           hash: 'ハッシュ照合を有効にする（対応サーバーのみ）。danmu_api は fileHash を照合しないため、有効にすると確認なしで読み込む場合があります。',
@@ -61,8 +86,15 @@
       const lang = navigator.language.split('-')[0];
       const labels = translations[lang] || translations.en;
       if (translations[lang]) document.documentElement.lang = lang;
-      for (const id of ['heading', 'add', 'priority', 'example', 'access']) {
-        document.getElementById(id).textContent = labels[id];
+      const textKeys = {
+        heading: 'heading', add: 'add', priority: 'priority', example: 'example', access: 'access',
+        'dandanplay-auto-network-label': 'autoNetwork',
+        'dandanplay-auto-network-hint': 'autoNetworkHint',
+        'dandanplay-match-picker-label': 'matchPicker',
+        'dandanplay-match-picker-hint': 'matchPickerHint'
+      };
+      for (const [id, key] of Object.entries(textKeys)) {
+        document.getElementById(id).textContent = labels[key];
       }
 
       const list = document.getElementById('sources');
@@ -160,6 +192,12 @@
         render(rows.length - 1);
         list.lastElementChild.querySelector('input[type=url]').focus();
       };
+      const autoNetwork = document.getElementById('dandanplay-auto-network');
+      prefs.get('dandanplayAutoNetwork', value => { autoNetwork.checked = value === true; });
+      autoNetwork.onchange = () => prefs.set('dandanplayAutoNetwork', autoNetwork.checked);
+      const matchPicker = document.getElementById('dandanplay-match-picker');
+      prefs.get('dandanplayMatchPicker', value => { matchPicker.checked = value !== false; });
+      matchPicker.onchange = () => prefs.set('dandanplayMatchPicker', matchPicker.checked);
       prefs.get(key, saved => {
         rows = DdpSources.rows(saved);
         render();

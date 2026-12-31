@@ -44,6 +44,7 @@
     "dandanplayAppId": "",
     "dandanplayAppSecret": "",
     "dandanplayAutoNetwork": false,
+    "dandanplayMatchPicker": true,
     "danmakuForceSimplified": false,
     "danmakuAutoOffset": false,
     "danmakuBlocklistEnabled": false,

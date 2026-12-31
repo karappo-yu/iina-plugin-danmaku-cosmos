@@ -12,11 +12,13 @@ function page(file) {
   const document = {documentElement: {}, body: {}, addEventListener(name, fn) { this[name] = fn; }};
   function element(tag) {
     let value = '';
+    let text = '';
     return {
       tagName: tag.toUpperCase(), children: [],
       get firstChild() { return this.children[0]; },
       get lastElementChild() { return this.children.at(-1); },
-      set textContent(text) { this.replaceChildren(text); },
+      set textContent(next) { text = String(next); this.replaceChildren(next); },
+      get textContent() { return text; },
       get value() { return value; },
       set value(text) { value = String(text).replace(/[\r\n]/g, ''); },
       append(...nodes) { this.children.push(...nodes.filter(n => typeof n === 'object')); },
@@ -42,6 +44,38 @@ function page(file) {
   document.getElementById = id => els[id];
   document.createElement = element;
   return {document, els, html};
+}
+
+function createPrefs(initial = {}) {
+  const values = {
+    dandanplaySources: {}, dandanplayAutoNetwork: false, dandanplayMatchPicker: true, ...initial,
+  };
+  const reads = [];
+  const writes = [];
+  return {
+    values, reads, writes,
+    preferences: {
+      get(key, callback) {
+        assert.ok(Object.hasOwn(values, key), `unexpected preference read: ${key}`);
+        reads.push(key);
+        callback(values[key]);
+      },
+      set(key, value) {
+        assert.ok(Object.hasOwn(values, key), `unexpected preference write: ${key}`);
+        writes.push([key, value]);
+        values[key] = JSON.parse(JSON.stringify(value));
+      },
+    },
+  };
+}
+
+function runPreferences(language, initial) {
+  const {document, els, html} = page('preferences.html');
+  const store = createPrefs(initial);
+  const context = vm.createContext({document, navigator: {language}, window: {iina: {preferences: store.preferences}}});
+  vm.runInContext(read('ddp-sources.js'), context);
+  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], context);
+  return {document, els, html, store};
 }
 
 test('picker accepts the displayed single-line filename by button, double click and Return', () => {
@@ -78,17 +112,11 @@ test('picker accepts the displayed single-line filename by button, double click 
 });
 
 test('preferences initialize from the list alone and persist edits, ordering and deletion', () => {
-  const {document, els, html} = page('preferences.html');
-  let saved = {};
-  const preferences = {
-    get(key, callback) { assert.equal(key, 'dandanplaySources'); callback(saved); },
-    set(key, rows) { assert.equal(key, 'dandanplaySources'); saved = JSON.parse(JSON.stringify(rows)); },
-  };
-  const context = vm.createContext({document, navigator: {language: 'zh-CN'}, window: {iina: {preferences}}});
-  vm.runInContext(read('ddp-sources.js'), context);
-  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], context);
+  const {document, els, store} = runPreferences('zh-CN', {dandanplaySources: {}});
+  assert.deepEqual(store.values.dandanplaySources, {});
   assert.equal(els.add.disabled, false);
   assert.equal(els.sources.children.length, 1);
+  assert.deepEqual([...new Set(store.reads)].sort(), ['dandanplayAutoNetwork', 'dandanplayMatchPicker', 'dandanplaySources']);
   els.add.onclick();
   const row = els.sources.lastElementChild;
   const url = row.querySelector('input[type=url]');
@@ -105,7 +133,80 @@ test('preferences initialize from the list alone and persist edits, ordering and
   enable.checked = false;
   enable.onchange();
   row.firstChild.children.find(button => button.className === 'up').onclick();
-  assert.deepEqual(saved, [{enabled: false, useHash: true, name: '', url: url.value}, {official: true, enabled: true}]);
+  assert.deepEqual(store.values.dandanplaySources,
+    [{enabled: false, useHash: true, name: '', url: url.value}, {official: true, enabled: true}]);
   els.sources.firstChild.firstChild.children.find(button => button.className === 'remove').onclick();
-  assert.deepEqual(saved, [{official: true, enabled: true}]);
+  assert.deepEqual(store.values.dandanplaySources, [{official: true, enabled: true}]);
+});
+
+test('preferences toggles initialize from stored values and persist booleans for each key', () => {
+  const defaults = runPreferences('en', {});
+  assert.equal(defaults.els['dandanplay-auto-network'].checked, false);
+  assert.equal(defaults.els['dandanplay-match-picker'].checked, true);
+  assert.equal(runPreferences('en', {dandanplayAutoNetwork: 'true'}).els['dandanplay-auto-network'].checked, false);
+  assert.equal(runPreferences('en', {dandanplayMatchPicker: undefined}).els['dandanplay-match-picker'].checked, true);
+
+  const {els, store} = runPreferences('zh-CN', {dandanplayAutoNetwork: true, dandanplayMatchPicker: false});
+  const autoBox = els['dandanplay-auto-network'];
+  const pickerBox = els['dandanplay-match-picker'];
+  assert.equal(autoBox.checked, true);
+  assert.equal(pickerBox.checked, false);
+
+  autoBox.checked = false;
+  autoBox.onchange();
+  assert.deepEqual(store.writes.at(-1), ['dandanplayAutoNetwork', false]);
+  assert.equal(typeof store.values.dandanplayAutoNetwork, 'boolean');
+  assert.equal(store.values.dandanplayAutoNetwork, false);
+
+  autoBox.checked = true;
+  autoBox.onchange();
+  assert.deepEqual(store.writes.at(-1), ['dandanplayAutoNetwork', true]);
+  assert.equal(store.values.dandanplayAutoNetwork, true);
+
+  pickerBox.checked = true;
+  pickerBox.onchange();
+  assert.deepEqual(store.writes.at(-1), ['dandanplayMatchPicker', true]);
+  assert.equal(typeof store.values.dandanplayMatchPicker, 'boolean');
+  assert.equal(store.values.dandanplayMatchPicker, true);
+
+  pickerBox.checked = false;
+  pickerBox.onchange();
+  assert.deepEqual(store.writes.at(-1), ['dandanplayMatchPicker', false]);
+  assert.equal(store.values.dandanplayMatchPicker, false);
+
+  assert.deepEqual(store.values.dandanplaySources, {});
+  assert.equal(els.add.disabled, false);
+  assert.equal(els.sources.children.length, 1);
+  assert.deepEqual([...new Set(store.reads)].sort(), ['dandanplayAutoNetwork', 'dandanplayMatchPicker', 'dandanplaySources']);
+});
+
+test('preferences network toggles render localized labels and hints above the source list', () => {
+  const cases = [
+    ['en', 'Auto-load network danmaku', 'Open episode picker when auto-match has no exact result', /sidebar/i, /local/i],
+    ['zh-CN', '自动加载网络弹幕', '自动匹配无精确结果时弹出选集窗口', /侧边栏/, /本地/],
+    ['ja', 'ネットワークコメントを自動読み込み', '自動照合で完全一致しないときにエピソード選択を開く', /サイドバー/, /ローカル/],
+  ];
+  for (const [lang, autoText, pickerText, sidebarHintPart, localHintPart] of cases) {
+    const {els, html} = runPreferences(lang, {});
+    assert.equal(els['dandanplay-auto-network-label'].textContent, autoText);
+    assert.equal(els['dandanplay-match-picker-label'].textContent, pickerText);
+    for (const id of [
+      'dandanplay-auto-network-label', 'dandanplay-auto-network-hint',
+      'dandanplay-match-picker-label', 'dandanplay-match-picker-hint',
+    ]) {
+      const text = els[id].textContent;
+      assert.equal(typeof text, 'string', `${lang}:${id}`);
+      assert.ok(text.trim().length > 0, `${lang}:${id}`);
+      assert.ok(!text.includes('\u2014'), `${lang}:${id} must not contain em dashes`);
+    }
+    assert.match(els['dandanplay-match-picker-hint'].textContent, sidebarHintPart);
+    assert.match(els['dandanplay-match-picker-hint'].textContent, localHintPart);
+    assert.match(html, /<label[^>]*for="dandanplay-auto-network"/);
+    assert.match(html, /<label[^>]*for="dandanplay-match-picker"/);
+    assert.match(html, /<input type="checkbox" id="dandanplay-auto-network">/);
+    assert.match(html, /<input type="checkbox" id="dandanplay-match-picker">/);
+    assert.doesNotMatch(html, /data-pref-key/);
+    assert.ok(els['network-toggles']);
+    assert.ok(html.indexOf('id="network-toggles"') < html.indexOf('id="sources"'));
+  }
 });
