@@ -972,7 +972,7 @@ function syncDdpSettingToggles() {
     lastDdpMatchPickerPref = matchPickerPref;
     syncPreferencesSoon();
   }
-  if (matchPickerPref === false && matchPicker.isActive()) {
+  if (matchPickerPref !== true && matchPicker.isActive()) {
     matchPicker.close();
     scheduleLocalFallback();
   }
@@ -1211,7 +1211,7 @@ async function ddpAutoMatchAndLoad(url, origin = DDP_LOAD_ORIGIN.AUTO, loadGener
   if (candidates.length) {
     commitDdpState({status: 'matched', matches: candidates});
     ddpSyncState();
-    if (!manual && preferences.get('dandanplayMatchPicker') !== false && matchPicker.show({
+    if (!manual && preferences.get('dandanplayMatchPicker') === true && matchPicker.show({
       fileName: byName.fileName.trim(), matches: candidates, isCurrent,
       singleSourceName: activeDdpSources.length === 1 ? activeDdpSources[0].name : '',
       onMatches(matches) {

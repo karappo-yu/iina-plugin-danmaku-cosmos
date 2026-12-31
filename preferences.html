@@ -196,7 +196,7 @@
       prefs.get('dandanplayAutoNetwork', value => { autoNetwork.checked = value === true; });
       autoNetwork.onchange = () => prefs.set('dandanplayAutoNetwork', autoNetwork.checked);
       const matchPicker = document.getElementById('dandanplay-match-picker');
-      prefs.get('dandanplayMatchPicker', value => { matchPicker.checked = value !== false; });
+      prefs.get('dandanplayMatchPicker', value => { matchPicker.checked = value === true; });
       matchPicker.onchange = () => prefs.set('dandanplayMatchPicker', matchPicker.checked);
       prefs.get(key, saved => {
         rows = DdpSources.rows(saved);

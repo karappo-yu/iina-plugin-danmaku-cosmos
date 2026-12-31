@@ -3552,7 +3552,7 @@ test('Show/Hide Danmaku Overlay menu items synchronize danmakuEnabled, observers
 
 test('custom auto-match uses separate caches across server changes and restores the official cache', async () => {
   const base = 'http://127.0.0.1:9321/PrivateToken';
-  const h = createHarness(true, true, {dandanplaySources: [{enabled: true, url: base + '/'}]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [{enabled: true, url: base + '/'}]});
   h.setExec(command => Promise.resolve(command === '/bin/mkdir' ? {status: 0} : null));
   const video = 'file:///videos/C.mp4';
   h.setFile(ddpCacheFile(video), JSON.stringify({episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'official'}]}));
@@ -3963,7 +3963,7 @@ test('source visibility follows plugin settings and stale requests cannot resume
 });
 
 test('custom sources default to filename only, even for one confident server reply', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   let hashes = 0;
   h.setExec(command => {
     if (command === '/bin/bash') hashes++;
@@ -4032,7 +4032,7 @@ test('custom sources default to filename only, even for one confident server rep
 });
 
 test('a combined custom miss tries filename once, then aggregates and retries without leaking the hash', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [seriesSource, movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [seriesSource, movieSource]});
   h.setVideo('file:///videos/C.mp4');
   await flushMicrotasks();
   h.resolveNextHttp({data: {matches: []}});
@@ -4063,7 +4063,7 @@ test('a combined custom miss tries filename once, then aggregates and retries wi
 });
 
 test('picker normalizes whitespace before the video extension like its input field', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   h.setVideo('file:///videos/Show%20.mkv');
   h.resolveNextHttp(exactMatch);
   await flushMicrotasks();
@@ -4099,7 +4099,7 @@ test('source edits restore discovered local comments only for interrupted automa
 
 test('closing the picker during rematch keeps sidebar choices and restores local playback', async () => {
   for (const action of ['native', 'skip', 'disable']) {
-    const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+    const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
     h.readyOverlay();
     h.setVideo('file:///videos/A.mp4');
     h.resolveNextHttp(exactMatch);
@@ -4124,7 +4124,7 @@ test('closing the picker during rematch keeps sidebar choices and restores local
 
 test('retry replies and old picker actions expire on video, source and manual selection changes', async () => {
   for (const change of ['video','source','selection','toggle']) {
-    const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+    const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
     h.setVideo('file:///videos/C.mp4');
     h.resolveNextHttp(exactMatch);
     await flushMicrotasks();
@@ -4170,7 +4170,7 @@ test('manual filename matches stay in the sidebar and a no-match notice is sourc
 
 test('official hash misses and unavailable hashes both require filename confirmation', async () => {
   for (const readable of [true, false]) {
-    const h = createHarness(true, true);
+    const h = createHarness(true, true, {dandanplayMatchPicker: true});
     if (!readable) h.setExec(() => Promise.resolve(null));
     h.setVideo('file:///videos/C.mp4');
     await flushMicrotasks();
@@ -4210,7 +4210,7 @@ test('automatic misses stay quiet on local fallback, and manual matches never op
 });
 
 test('HTTP completion never touches the native picker, even for visibility or cancellation', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   const calls = [];
   for (const [name, method] of Object.entries(h.picker)) {
     h.picker[name] = (...args) => { calls.push(name); return method(...args); };
@@ -4251,7 +4251,7 @@ test('HTTP completion never touches the native picker, even for visibility or ca
 });
 
 test('picker drag preserves size and negative display coordinates and ignores stale moves', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   const frames = [];
   h.picker.setFrame = (...args) => frames.push(args);
   h.setVideo('file:///videos/C.mp4');
@@ -4270,7 +4270,7 @@ test('picker drag preserves size and negative display coordinates and ignores st
 });
 
 test('picker uses IINA appearance on the main thread and updates only the theme while open', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   let appearance = 'dark', reads = 0;
   h.context.iina.core.getTheme = () => { reads++; return {appearance}; };
   h.setVideo('file:///videos/C.mp4');
@@ -4301,7 +4301,7 @@ test('picker uses IINA appearance on the main thread and updates only the theme 
 });
 
 test('picker title search can select an episode before filename matching finishes', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   h.readyOverlay();
   h.setVideo('file:///videos/C.mp4');
   h.resolveNextHttp(exactMatch);
@@ -4344,7 +4344,7 @@ test('picker title search can select an episode before filename matching finishe
 });
 
 test('picker orders duplicate show IDs by source, retries episode errors and rejects stale replies', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource, {...seriesSource, useHash: false}]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource, {...seriesSource, useHash: false}]});
   const finish = async () => { await flushMicrotasks(); h.runTimers(0); };
   h.setVideo('file:///videos/C.mp4');
   h.resolveNextHttp(exactMatch);
@@ -4391,7 +4391,7 @@ test('picker orders duplicate show IDs by source, retries episode errors and rej
 
 test('reordering enabled sources during matching or picking loads local comments exactly once', async () => {
   for (const phase of ['matching', 'picker', 'selected']) {
-    const h = createHarness(true, true, {dandanplaySources: [movieSource, seriesSource]});
+    const h = createHarness(true, true, {dandanplayMatchPicker: phase === 'picker', dandanplaySources: [movieSource, seriesSource]});
     h.readyOverlay();
     h.setVideo('file:///videos/A.mp4');
     if (phase === 'picker') {
@@ -4480,12 +4480,12 @@ test('401 and 403 rejections show authentication errors without exposing the res
   }
 });
 
-test('disabling the match picker keeps auto-match candidates in the sidebar and loads local comments', async () => {
-  assert.equal(require('../Info.json').preferenceDefaults.dandanplayMatchPicker, true);
+test('the match picker defaults to off, keeping candidates in the sidebar and loading local comments', async () => {
+  assert.equal(require('../Info.json').preferenceDefaults.dandanplayMatchPicker, false);
   const sources = [movieSource, {...seriesSource, useHash: false}];
   const candidateReply = {data: {isMatched: false, matches: [{episodeId: 9, animeTitle: 'Show', episodeTitle: 'Nine'}]}};
 
-  const h = createHarness(true, true, {dandanplayMatchPicker: false, dandanplaySources: sources});
+  const h = createHarness(true, true, {dandanplaySources: sources});
   h.readyOverlay();
   h.setVideo('file:///videos/A.mp4');
   await flushMicrotasks();
@@ -4563,7 +4563,7 @@ test('sidebar auto-network toggle writes the shared preference for the settings 
 });
 
 test('turning off the match picker in settings while it is open closes it and loads local comments once', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   h.readyOverlay();
   h.setVideo('file:///videos/A.mp4');
   await flushMicrotasks();
@@ -4594,7 +4594,7 @@ test('turning off the match picker in settings while it is open closes it and lo
 });
 
 test('turning off auto-network in settings while the picker is open closes it and loads local comments once', async () => {
-  const h = createHarness(true, true, {dandanplaySources: [movieSource]});
+  const h = createHarness(true, true, {dandanplayMatchPicker: true, dandanplaySources: [movieSource]});
   h.readyOverlay();
   h.setVideo('file:///videos/A.mp4');
   await flushMicrotasks();

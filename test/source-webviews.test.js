@@ -48,7 +48,7 @@ function page(file) {
 
 function createPrefs(initial = {}) {
   const values = {
-    dandanplaySources: {}, dandanplayAutoNetwork: false, dandanplayMatchPicker: true, ...initial,
+    dandanplaySources: {}, dandanplayAutoNetwork: false, dandanplayMatchPicker: false, ...initial,
   };
   const reads = [];
   const writes = [];
@@ -142,9 +142,10 @@ test('preferences initialize from the list alone and persist edits, ordering and
 test('preferences toggles initialize from stored values and persist booleans for each key', () => {
   const defaults = runPreferences('en', {});
   assert.equal(defaults.els['dandanplay-auto-network'].checked, false);
-  assert.equal(defaults.els['dandanplay-match-picker'].checked, true);
+  assert.equal(defaults.els['dandanplay-match-picker'].checked, false);
   assert.equal(runPreferences('en', {dandanplayAutoNetwork: 'true'}).els['dandanplay-auto-network'].checked, false);
-  assert.equal(runPreferences('en', {dandanplayMatchPicker: undefined}).els['dandanplay-match-picker'].checked, true);
+  assert.equal(runPreferences('en', {dandanplayMatchPicker: undefined}).els['dandanplay-match-picker'].checked, false);
+  assert.equal(runPreferences('en', {dandanplayMatchPicker: true}).els['dandanplay-match-picker'].checked, true);
 
   const {els, store} = runPreferences('zh-CN', {dandanplayAutoNetwork: true, dandanplayMatchPicker: false});
   const autoBox = els['dandanplay-auto-network'];
