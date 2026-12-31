@@ -193,10 +193,11 @@
         list.lastElementChild.querySelector('input[type=url]').focus();
       };
       const autoNetwork = document.getElementById('dandanplay-auto-network');
-      prefs.get('dandanplayAutoNetwork', value => { autoNetwork.checked = value === true; });
+      const prefBool = value => value === true || value === 1;
+      prefs.get('dandanplayAutoNetwork', value => { autoNetwork.checked = prefBool(value); });
       autoNetwork.onchange = () => prefs.set('dandanplayAutoNetwork', autoNetwork.checked);
       const matchPicker = document.getElementById('dandanplay-match-picker');
-      prefs.get('dandanplayMatchPicker', value => { matchPicker.checked = value === true; });
+      prefs.get('dandanplayMatchPicker', value => { matchPicker.checked = prefBool(value); });
       matchPicker.onchange = () => prefs.set('dandanplayMatchPicker', matchPicker.checked);
       prefs.get(key, saved => {
         rows = DdpSources.rows(saved);

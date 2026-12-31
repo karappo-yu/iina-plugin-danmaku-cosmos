@@ -52,13 +52,17 @@ function createPrefs(initial = {}) {
   };
   const reads = [];
   const writes = [];
+  const delivered = [];
   return {
-    values, reads, writes,
+    values, reads, writes, delivered,
     preferences: {
       get(key, callback) {
         assert.ok(Object.hasOwn(values, key), `unexpected preference read: ${key}`);
         reads.push(key);
-        callback(values[key]);
+        const value = values[key];
+        const bridged = typeof value === 'boolean' ? (value ? 1 : 0) : value === undefined ? null : value;
+        delivered.push(bridged);
+        callback(bridged);
       },
       set(key, value) {
         assert.ok(Object.hasOwn(values, key), `unexpected preference write: ${key}`);
@@ -141,6 +145,7 @@ test('preferences initialize from the list alone and persist edits, ordering and
 
 test('preferences toggles initialize from stored values and persist booleans for each key', () => {
   const defaults = runPreferences('en', {});
+  assert.deepEqual(defaults.store.delivered.filter(v => typeof v === 'number'), [0, 0]);
   assert.equal(defaults.els['dandanplay-auto-network'].checked, false);
   assert.equal(defaults.els['dandanplay-match-picker'].checked, false);
   assert.equal(runPreferences('en', {dandanplayAutoNetwork: 'true'}).els['dandanplay-auto-network'].checked, false);
@@ -148,6 +153,7 @@ test('preferences toggles initialize from stored values and persist booleans for
   assert.equal(runPreferences('en', {dandanplayMatchPicker: true}).els['dandanplay-match-picker'].checked, true);
 
   const {els, store} = runPreferences('zh-CN', {dandanplayAutoNetwork: true, dandanplayMatchPicker: false});
+  assert.deepEqual(store.delivered.filter(v => typeof v === 'number'), [1, 0]);
   const autoBox = els['dandanplay-auto-network'];
   const pickerBox = els['dandanplay-match-picker'];
   assert.equal(autoBox.checked, true);
