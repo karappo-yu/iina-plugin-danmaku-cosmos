@@ -128,6 +128,9 @@ test('preferences persist an empty order, restore local only, and support repeat
   els.kind.value = 'filename';
   els.insert.onclick();
   els.insert.onclick();
+  for (const row of els.steps.children.slice(1)) {
+    assert.deepEqual(row.firstChild.children.map(child => child.tagName), ['SPAN', 'SELECT', 'BUTTON', 'BUTTON', 'BUTTON']);
+  }
   stepButton(els, 1, 'up').onclick();
   stepButton(els, 1, 'down').onclick();
   assert.deepEqual(store.values.danmakuLoadOrder, [
@@ -172,7 +175,7 @@ test('custom source references survive edits and never expose token paths in the
   assert.equal(url.validationMessage, '');
   els.insert.onclick();
   const id = store.values.dandanplaySources[1].id;
-  const select = els.steps.lastElementChild.children[1];
+  const select = els.steps.lastElementChild.firstChild.children[1];
   assert.equal(select.children[1].value, id);
   select.value = id;
   select.onchange();
@@ -181,12 +184,12 @@ test('custom source references survive edits and never expose token paths in the
   const enable = row.firstChild.firstChild;
   enable.checked = false;
   enable.onchange();
-  assert.equal(els.steps.lastElementChild.children[1].lastElementChild.disabled, true);
+  assert.equal(els.steps.lastElementChild.firstChild.children[1].lastElementChild.disabled, true);
   assert.equal(store.values.danmakuLoadOrder[1].source, id);
   enable.checked = true;
   enable.onchange();
   const reopened = runPreferences('en', store.values);
-  assert.equal(reopened.els.steps.lastElementChild.children[1].value, id);
+  assert.equal(reopened.els.steps.lastElementChild.firstChild.children[1].value, id);
   reopened.els.sources.lastElementChild.firstChild.lastElementChild.onclick();
   assert.deepEqual(reopened.store.values.danmakuLoadOrder, [{kind: 'local'}]);
   assert.equal(reopened.store.values.dandanplaySources.length, 1);

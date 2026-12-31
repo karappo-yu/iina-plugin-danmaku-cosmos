@@ -17,7 +17,13 @@
     select { font: inherit; min-width: 0; max-width: 100%; }
     .controls { margin: 6px 0 16px; flex-wrap: wrap; }
     #kind { flex: 1; width: 0; }
-    .source select { width: 100%; margin-top: 4px; }
+    #steps select { width: clamp(10em, 36%, 16em); max-width: 42%; text-overflow: ellipsis; }
+    #steps .name { overflow-wrap: anywhere; }
+    @media (max-width: 400px) {
+      #steps .line { gap: 3px; }
+      #steps button { min-width: 22px; padding-inline: 3px; }
+      #steps select { font-size: 12px; }
+    }
     .source p { margin-bottom: 0; }
     .empty { padding: 9px; text-align: center; }
     input[aria-invalid=true] { outline: 1px solid #d86228; }
@@ -122,6 +128,20 @@
         renderSteps();
         el('steps').children[index]?.scrollIntoView({block: 'nearest'});
       }
+      function sourceSelect(step, index, sources) {
+        const select = document.createElement('select');
+        select.setAttribute('aria-label', labels.source + ' ' + (index + 1));
+        if (step.kind === 'filename') option(select, 'all', labels.all);
+        for (const source of sources) option(select, source.id, source.id === 'official' ? labels.official : source.name);
+        if (step.source !== 'all' && !sources.some(s => s.id === step.source)) {
+          const row = rows.find(r => r.id === step.source);
+          const name = row?.official ? labels.official : row?.name || labels.custom;
+          option(select, step.source, name + ' (' + labels.unavailable + ')', true);
+        }
+        select.value = step.source;
+        select.onchange = () => { step.source = select.value; updateSteps(index); };
+        return select;
+      }
       function renderSteps() {
         const group = el('steps');
         group.textContent = '';
@@ -142,6 +162,7 @@
           title.className = 'name';
           title.textContent = (index + 1) + '. ' + labels[step.kind];
           line.append(title);
+          if (step.kind !== 'local') line.append(sourceSelect(step, index, sources));
           container.append(line);
           function move(to) {
             steps.splice(index, 1);
@@ -154,19 +175,6 @@
             steps.splice(index, 1);
             updateSteps(Math.min(index, steps.length - 1));
           });
-          if (step.kind === 'local') return;
-          const select = document.createElement('select');
-          select.setAttribute('aria-label', labels.source + ' ' + (index + 1));
-          if (step.kind === 'filename') option(select, 'all', labels.all);
-          for (const source of sources) option(select, source.id, source.id === 'official' ? labels.official : source.name);
-          if (step.source !== 'all' && !sources.some(s => s.id === step.source)) {
-            const row = rows.find(r => r.id === step.source);
-            const name = row?.official ? labels.official : row?.name || labels.custom;
-            option(select, step.source, name + ' (' + labels.unavailable + ')', true);
-          }
-          select.value = step.source;
-          select.onchange = () => { step.source = select.value; updateSteps(index); };
-          container.append(select);
           if (step.kind === 'hash' && step.source !== 'official') {
             const warning = document.createElement('p');
             warning.className = 'small';
