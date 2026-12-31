@@ -326,6 +326,7 @@ function createHarness(initialEnabled, autoNetwork = false, savedPreferences = {
     setChooseFile(handler) { chooseFileHandler = handler; },
     fileWrites,
     resolveHttp(index, response) { pendingHttp.splice(index, 1)[0].resolve(response); },
+    rejectHttp(index, error) { pendingHttp.splice(index, 1)[0].reject(error); },
     rejectNextHttp(error) { pendingHttp.shift().reject(error); },
     runTimers,
     pendingTimers(delay) { return Array.from(timers.values()).filter(timer => timer.delay === delay).map(timer => timer.callback); },
@@ -1677,7 +1678,8 @@ for (const response of [
     h.readyOverlay();
     h.setVideo('file:///videos/A.mp4');
     await flushMicrotasks();
-    h.resolveNextHttp(response);
+    if (response.statusCode >= 400) h.rejectNextHttp(response);
+    else h.resolveNextHttp(response);
     await flushMicrotasks();
     assert.match(loadedComments(h.overlayMessages).at(-1), /A comment/);
     assert.equal(h.httpRequests.length, 1);
@@ -3480,18 +3482,18 @@ test('non-2xx HTTP status codes are propagated in DDP error messages', async () 
   h.readyOverlay();
   h.setVideo('file:///videos/A.mp4');
   await flushMicrotasks();
-  h.resolveNextHttp({statusCode: 502, text: 'Bad Gateway'});
+  h.rejectNextHttp({statusCode: 502, text: 'Bad Gateway'});
   await flushMicrotasks();
   assert.match(h.context.pluginState.dandanplayState.error, /502/);
 
   h.emitSidebar('dandanplay-search', {keyword: 'test', searchId: 11});
-  h.resolveNextHttp({statusCode: 429, text: 'Too Many Requests'});
+  h.rejectNextHttp({statusCode: 429, text: 'Too Many Requests'});
   await flushMicrotasks();
   const searchReply = h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result');
   assert.match(searchReply.data.error, /429/);
 
   h.emitSidebar('dandanplay-get-bangumi', {bangumiId: 42, searchId: 11});
-  h.resolveNextHttp({statusCode: 503, text: 'Service Unavailable'});
+  h.rejectNextHttp({statusCode: 503, text: 'Service Unavailable'});
   await flushMicrotasks();
   const bangumiReply = h.sidebarMessages.findLast(m => m.name === 'dandanplay-bangumi-result');
   assert.match(bangumiReply.data.error, /503/);
@@ -3502,23 +3504,23 @@ test('all DDP endpoints include the server error message and HTTP status', async
   h.readyOverlay();
   h.setVideo('file:///videos/A.mp4');
   await flushMicrotasks();
-  h.resolveNextHttp({statusCode: 502, text: JSON.stringify({errorMessage: 'Match unavailable'})});
+  h.rejectNextHttp({statusCode: 502, text: JSON.stringify({errorMessage: 'Match unavailable'})});
   await flushMicrotasks();
   assert.equal(h.context.pluginState.dandanplayState.error, 'Match unavailable (502)');
 
   h.context.ddpLoadComments(42, 'Anime', '1', true);
-  h.resolveNextHttp({statusCode: 503, text: JSON.stringify({errorMessage: 'Comments unavailable'})});
+  h.rejectNextHttp({statusCode: 503, text: JSON.stringify({errorMessage: 'Comments unavailable'})});
   await flushMicrotasks();
   assert.equal(h.context.pluginState.dandanplayState.error, 'Comments unavailable (503)');
   assert.equal(h.fileWrites.length, 0);
 
   h.emitSidebar('dandanplay-search', {keyword: 'test', searchId: 11});
-  h.resolveNextHttp({statusCode: 429, text: JSON.stringify({errorMessage: 'Search throttled'})});
+  h.rejectNextHttp({statusCode: 429, text: JSON.stringify({errorMessage: 'Search throttled'})});
   await flushMicrotasks();
   assert.equal(h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data.error, 'Search throttled (429)');
 
   h.emitSidebar('dandanplay-get-bangumi', {bangumiId: 42, searchId: 11});
-  h.resolveNextHttp({statusCode: 503, text: JSON.stringify({errorMessage: 'Bangumi unavailable'})});
+  h.rejectNextHttp({statusCode: 503, text: JSON.stringify({errorMessage: 'Bangumi unavailable'})});
   await flushMicrotasks();
   assert.equal(h.sidebarMessages.findLast(m => m.name === 'dandanplay-bangumi-result').data.error, 'Bangumi unavailable (503)');
 });
@@ -3550,7 +3552,7 @@ test('Show/Hide Danmaku Overlay menu items synchronize danmakuEnabled, observers
 
 test('custom auto-match uses separate caches across server changes and restores the official cache', async () => {
   const base = 'http://127.0.0.1:9321/PrivateToken';
-  const h = createHarness(true, true, {dandanplaySource: 'custom', dandanplayCustomBaseUrl: base + '/'});
+  const h = createHarness(true, true, {dandanplaySources: [{enabled: true, url: base + '/'}]});
   h.setExec(command => Promise.resolve(command === '/bin/mkdir' ? {status: 0} : null));
   const video = 'file:///videos/C.mp4';
   h.setFile(ddpCacheFile(video), JSON.stringify({episodeId: 7, cachedAt: Date.now(), comments: [{t: 100, text: 'official'}]}));
@@ -3568,26 +3570,28 @@ test('custom auto-match uses separate caches across server changes and restores 
   h.resolveNextHttp({data: {comments: [{p: '1,1,16777215,1', m: 'custom comment'}]}});
   await flushMicrotasks();
   assert.match(loadedComments(h.overlayMessages).at(-1), /custom comment/);
-  assert.equal(h.fileWrites[0].filePath, ddpCacheFile(video, base));
+  assert.match(h.fileWrites[0].filePath, /^@data\/danmaku-cache\/custom-[a-z0-9]+-[a-z0-9]+\.json$/);
   assert.doesNotMatch(JSON.stringify([h.fileWrites, h.sidebarMessages, h.overlayMessages, h.logs]), /PrivateToken/);
-  h.preferences.set('dandanplayCustomBaseUrl', base + '2');
-  assert.equal(h.context.getCurrentDdpCache(), null);
-  h.preferences.set('dandanplaySource', 'official');
+  h.preferences.set('dandanplaySources', [{enabled: true, url: base + '2'}]);
+  h.setVideo(video);
+  assert.equal(h.httpRequests.at(-1).url, base + '2/api/v2/match');
+  h.resolveNextHttp({data: {matches: []}});
+  await flushMicrotasks();
+  h.preferences.set('dandanplaySources', [officialSource]);
   h.setVideo(video);
   assert.match(loadedComments(h.overlayMessages).at(-1), /official/);
-  h.preferences.set('dandanplaySource', 'custom');
-  h.preferences.set('dandanplayCustomBaseUrl', base);
+  h.preferences.set('dandanplaySources', [{enabled: true, url: base}]);
   h.setVideo(video);
   assert.match(loadedComments(h.overlayMessages).at(-1), /custom comment/);
-  assert.equal(h.httpRequests.length, 2);
+  assert.equal(h.httpRequests.length, 3);
 });
 
 test('a source switch cancels stale search, episode selection and late comment downloads', async () => {
   const h = createHarness(true);
   h.setVideo('file:///videos/C.mp4');
   h.emitSidebar('dandanplay-search', {keyword: 'first', searchId: 1});
-  h.preferences.set('dandanplayCustomBaseUrl', 'https://danmu.example.com/token');
-  h.preferences.set('dandanplaySource', 'custom');
+  const custom = {enabled: true, url: 'https://danmu.example.com/token'};
+  h.preferences.set('dandanplaySources', [custom]);
   h.resolveNextHttp({data: {animes: [{animeId: 1}]}});
   await flushMicrotasks();
   const stale = h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result');
@@ -3597,27 +3601,33 @@ test('a source switch cancels stale search, episode selection and late comment d
   assert.equal(h.httpRequests[1].url, 'https://danmu.example.com/token/api/v2/search/anime');
   h.resolveNextHttp({data: {animes: [{animeId: 2}]}});
   await flushMicrotasks();
-  h.preferences.set('dandanplaySource', 'official');
-  h.emitSidebar('dandanplay-get-bangumi', {bangumiId: '2', searchId: 2});
+  const hit = () => h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data.animes[0];
+  const staleId = hit().sourceId;
+  h.preferences.set('dandanplaySources', [officialSource]);
+  h.emitSidebar('dandanplay-get-bangumi', {sourceId: staleId, bangumiId: '2', searchId: 2});
+  h.emitSidebar('dandanplay-select-episode', {sourceId: staleId, episodeId: 8});
   assert.equal(h.httpRequests.length, 2);
-  h.emitSidebar('dandanplay-select-episode', {episodeId: 8});
-  assert.equal(h.httpRequests[2].url, 'https://api.dandanplay.net/api/v2/comment/8');
-  h.preferences.set('dandanplaySource', 'custom');
+  h.emitSidebar('dandanplay-search', {keyword: 'third', searchId: 3});
+  h.resolveNextHttp({data: {animes: [{animeId: 3}]}});
+  await flushMicrotasks();
+  h.emitSidebar('dandanplay-select-episode', {sourceId: hit().sourceId, episodeId: 8});
+  assert.equal(h.httpRequests.at(-1).url, 'https://api.dandanplay.net/api/v2/comment/8');
+  h.preferences.set('dandanplaySources', [custom]);
   h.resolveNextHttp({data: {comments: [{p: '1,1,16777215,1', m: 'stale'}]}});
   await flushMicrotasks();
-  assert.equal(h.context.getCurrentDdpCache(), null);
+  assert.deepEqual(loadedComments(h.overlayMessages), []);
   assert.equal(h.fileWrites.length, 0);
   assert.equal(h.context.pluginState.dandanplayState.status, 'idle');
 });
 
 test('IINA host rejection and server errors never echo a custom token to logs or UI', async () => {
   const h = createHarness(true, false, {
-    dandanplaySource: 'custom', dandanplayCustomBaseUrl: 'https://danmu.example.com/PrivateToken'
+    dandanplaySources: [{enabled: true, url: 'https://danmu.example.com/PrivateToken'}]
   });
   h.emitSidebar('dandanplay-search', {keyword: 'test', searchId: 1});
   h.rejectNextHttp({statusCode: 401, text: 'Bad PrivateToken'});
   await flushMicrotasks();
-  assert.match(h.sidebarMessages.at(-1).data.error, /401/);
+  assert.equal(h.sidebarMessages.at(-1).data.error, 'Source authentication failed (401)');
   h.context.iina.http.get = url => { throw new Error('URL ' + url + ' is not allowed.'); };
   h.emitSidebar('dandanplay-search', {keyword: 'test', searchId: 2});
   await flushMicrotasks();
@@ -3636,8 +3646,7 @@ test('returning from plugin settings clears old matches without interrupting pla
   assert.equal(h.context.pluginState.dandanplayState.matches.length, 1);
   const before = loadedComments(h.overlayMessages);
   assert.match(before.at(-1), /A comment/);
-  h.preferences.set('dandanplaySource', 'custom');
-  h.preferences.set('dandanplayCustomBaseUrl', 'http://localhost:9321');
+  h.preferences.set('dandanplaySources', [{enabled: true, url: 'http://localhost:9321'}]);
   h.emitEvent('iina.window-main.changed', true);
   assert.equal(h.context.pluginState.dandanplayState.matches, null);
   assert.deepEqual(loadedComments(h.overlayMessages), before);
@@ -3653,8 +3662,7 @@ test('switching servers during hashing cannot send the video metadata to the new
   let finishHash;
   h.setExec(() => new Promise(resolve => { finishHash = resolve; }));
   h.emitSidebar('dandanplay-trigger-match');
-  h.preferences.set('dandanplaySource', 'custom');
-  h.preferences.set('dandanplayCustomBaseUrl', 'http://localhost:9321');
+  h.preferences.set('dandanplaySources', [{enabled: true, url: 'http://localhost:9321'}]);
   finishHash({status: 0, stdout: '00000000000000000000000000000000 1243'});
   await flushMicrotasks();
   assert.equal(h.httpRequests.length, 0);
@@ -3770,7 +3778,7 @@ test('manual search orders successful sources despite reversed replies and route
   assert.deepEqual(h.httpRequests.map(r => r.url), [seriesApi, officialApi, movieApi].map(api => api + 'search/anime'));
   const results = {data: {animes: [{animeId: 2, animeTitle: 'Show', imageUrl: 'PrivateToken'}]}};
   h.resolveHttp(2, results);
-  h.resolveHttp(1, {statusCode: 502});
+  h.rejectHttp(1, {statusCode: 502});
   h.resolveNextHttp(results);
   await flushMicrotasks();
   const {animes, error} = h.sidebarMessages.findLast(m => m.name === 'dandanplay-search-result').data;
@@ -3920,7 +3928,7 @@ test('manual search reports outstanding sources and usable hits before slow or f
   assert.ok(hit.sourceId);
   h.emitSidebar('dandanplay-get-bangumi', {searchId: 7, sourceId: hit.sourceId, bangumiId: hit.animeId});
   assert.equal(h.httpRequests.at(-1).url, movieApi + 'bangumi/5');
-  h.resolveHttp(1, {statusCode: 502});
+  h.rejectHttp(1, {statusCode: 502});
   await flushMicrotasks();
   assert.deepEqual(progress()[2], {searchId: 7, total: 3, pending: ['Series'], animes: []});
   assert.ok(!h.sidebarMessages.some(m => m.name === 'dandanplay-search-result'));
@@ -4360,10 +4368,10 @@ test('picker orders duplicate show IDs by source, retries episode errors and rej
   h.resolveNextHttp({data: {bangumi: {episodes: [{episodeId: 95}]}}});
   await finish();
   assert.equal(h.pickerMessages.at(-1), latest);
-  h.resolveNextHttp({statusCode: 503});
+  h.rejectNextHttp({statusCode: 503});
   h.resolveNextHttp({data: {matches: []}});
   h.resolveNextHttp(hits);
-  h.resolveNextHttp({statusCode: 500});
+  h.rejectNextHttp({statusCode: 500});
   await finish();
   assert.equal(h.pickerMessages.at(-1).error, '');
   assert.equal(h.pickerMessages.at(-1).animes.length, 1);
@@ -4371,7 +4379,7 @@ test('picker orders duplicate show IDs by source, retries episode errors and rej
   const before = h.httpRequests.length;
   h.pickerAction('episodes', {index: 0});
   assert.equal(h.httpRequests.at(-1).url, movieApi + 'bangumi/6');
-  h.resolveNextHttp({statusCode: 503});
+  h.rejectNextHttp({statusCode: 503});
   await finish();
   assert.match(h.pickerMessages.at(-1).error, /503/);
   h.pickerAction('episodes', {index: 0});
@@ -4379,4 +4387,95 @@ test('picker orders duplicate show IDs by source, retries episode errors and rej
   await finish();
   assert.equal(h.httpRequests.length, before + 2);
   assert.equal(h.pickerMessages.at(-1).episodes[0].episodeId, 88);
+});
+
+test('reordering enabled sources during matching or picking loads local comments exactly once', async () => {
+  for (const phase of ['matching', 'picker', 'selected']) {
+    const h = createHarness(true, true, {dandanplaySources: [movieSource, seriesSource]});
+    h.readyOverlay();
+    h.setVideo('file:///videos/A.mp4');
+    if (phase === 'picker') {
+      h.resolveNextHttp(exactMatch);
+      await flushMicrotasks();
+      h.resolveNextHttp({data: {...exactMatch.data, isMatched: false}});
+      await flushMicrotasks();
+      h.runTimers(0);
+      h.readyPicker();
+      assert.equal(h.picker.isOpen(), true);
+    }
+    if (phase === 'selected') h.emitSidebar('select-danmaku-file', {path: '/videos/B.xml'});
+    h.preferences.set('dandanplaySources', [seriesSource, movieSource]);
+    h.emitEvent('iina.window-main.changed', true);
+    if (phase !== 'picker') h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.equal(h.picker.isOpen(), false);
+    assert.equal(loadedComments(h.overlayMessages).length, 1);
+    assert.match(loadedComments(h.overlayMessages)[0], phase === 'selected' ? /B comment/ : /A comment/);
+  }
+});
+
+test('disabled source edits persist together without cancelling an active search', async () => {
+  const saved = [movieSource, {...seriesSource, enabled: false}];
+  const h = createHarness(true, false, {dandanplaySources: saved});
+  h.emitSidebar('dandanplay-search', {keyword: 'Show', searchId: 1});
+  h.runTimers(250);
+  assert.equal(h.preferenceSyncCount, 0);
+  saved[1].url += '2';
+  h.emitEvent('iina.window-main.changed', true);
+  saved[1].useHash = false;
+  h.emitEvent('iina.window-main.changed', true);
+  h.runTimers(250);
+  assert.equal(h.preferenceSyncCount, 1);
+  h.resolveNextHttp({data: {animes: [{animeId: 12}]}});
+  await flushMicrotasks();
+  assert.equal(h.sidebarMessages.at(-1).data.animes[0].animeId, 12);
+  h.emitEvent('iina.window-main.changed', true);
+  h.runTimers(250);
+  assert.equal(h.preferenceSyncCount, 1);
+  saved[0] = {...movieSource, name: 'Renamed'};
+  h.emitEvent('iina.window-main.changed', true);
+  h.runTimers(250);
+  assert.equal(h.preferenceSyncCount, 2);
+});
+
+test('single-source timeouts restore local comments, finish search and ignore late results', async () => {
+  for (const source of [movieSource, officialSource]) {
+    const h = createHarness(true, true, {dandanplaySources: [source]});
+    h.readyOverlay();
+    h.setVideo('file:///videos/A.mp4');
+    await flushMicrotasks();
+    h.runTimers(15000);
+    await flushMicrotasks();
+    assert.match(loadedComments(h.overlayMessages)[0], /A comment/);
+    h.resolveNextHttp(exactMatch);
+    await flushMicrotasks();
+    h.runTimers(0);
+    assert.equal(h.picker.isOpen(), false);
+    assert.equal(h.httpRequests.length, 1);
+    h.emitSidebar('dandanplay-search', {keyword: 'Show', searchId: 5});
+    h.runTimers(15000);
+    await flushMicrotasks();
+    const last = h.sidebarMessages.at(-1);
+    assert.equal(last.name, 'dandanplay-search-result');
+    assert.match(last.data.error, /timed out/);
+    h.resolveNextHttp({data: {animes: [{animeId: 1}]}});
+    await flushMicrotasks();
+    assert.equal(h.sidebarMessages.at(-1), last);
+    assert.equal(h.pendingTimers(15000).length, 0);
+  }
+});
+
+test('401 and 403 rejections show authentication errors without exposing the response', async () => {
+  for (const source of [movieSource, officialSource]) {
+    const h = createHarness(true, false, {dandanplaySources: [source]});
+    for (const statusCode of [401, 403]) {
+      h.emitSidebar('dandanplay-search', {keyword: 'Show', searchId: statusCode});
+      h.rejectNextHttp({statusCode, reason: 'Forbidden', text: 'OtherToken', data: {errorMessage: 'OtherToken'}});
+      await flushMicrotasks();
+      assert.equal(h.sidebarMessages.at(-1).data.error, 'Source authentication failed (' + statusCode + ')');
+      assert.equal(h.pendingTimers(15000).length, 0);
+    }
+    assert.doesNotMatch(JSON.stringify([h.logs, h.sidebarMessages]), /OtherToken/);
+  }
 });

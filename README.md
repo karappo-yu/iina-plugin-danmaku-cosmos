@@ -32,15 +32,15 @@
 
 #### 网络弹幕源和优先级
 
-在 **IINA → 设置 → 插件 → Danmaku Cosmos** 中点击「添加自定义源」，填写名称和兼容弹弹play v2 的地址。可添加多个服务器，如 [danmu_api](https://github.com/huangxd-/danmu_api) 的 `http://127.0.0.1:9321/mytoken`。无需 Token 时去掉 `/mytoken`，末尾的 `/api/v2` 可省略。地址（含 Token）保存在本机插件偏好设置中，请勿分享。
+在 **IINA → 设置 → 插件** 中点击 **Danmaku Cosmos** 右侧的 ⓘ，再点「添加自定义源」，填写名称和兼容弹弹play v2 的地址。可添加多个服务器，如 [danmu_api](https://github.com/huangxd-/danmu_api) 的 `http://127.0.0.1:9321/mytoken`。无需 Token 时去掉 `/mytoken`，末尾的 `/api/v2` 可省略。地址（含 Token）保存在本机插件偏好设置中，请勿分享。退出 IINA 前请点「完成」保存。
 
 - 默认只启用弹弹play 官方。勾选要用的源，用 ↑ 和 ↓ 调整优先级。取消勾选会保留地址，全部取消后不再发起网络请求，侧边栏会隐藏「网络匹配」「手动搜索」和「自动加载网络弹幕」。本地弹幕仍可正常使用。
-- 官方源默认使用 Hash 匹配。自定义源（含已保存的源）默认只按文件名匹配。确认服务器支持后，可在对应地址下勾选「启用 Hash 匹配」。勾选后，插件会自动加载服务端确认匹配的剧集。
-- 开启「自动加载网络弹幕」后，插件按源优先级检查缓存和匹配结果。若没有可用的精确匹配或有效缓存，但有文件名候选，会弹出一次选集窗口。即使只有一个候选，也需确认。手动匹配和搜索只在侧边栏显示结果。
+- 官方源默认使用 Hash 匹配。自定义源（含已保存的源）默认只按文件名匹配。确认服务器支持后，可在对应地址下勾选「启用 Hash 匹配」。勾选后，插件会自动加载服务端确认匹配的剧集。**使用 danmu_api 时请保持关闭**。它只按文件名匹配，不校验 `fileHash`，开启后可能跳过选集确认。
+- 开启「自动加载网络弹幕」后，插件按源优先级检查缓存和匹配结果。每次网络请求最多等待 15 秒。若没有可用的精确匹配或有效缓存，但有文件名候选，会弹出一次选集窗口。即使只有一个候选，也需确认。手动匹配和搜索只在侧边栏显示结果。
 - 在弹窗中输入文件名或番剧名，按回车或点「重新匹配」，插件会同时向已启用的源请求文件名匹配和番剧搜索。展开番剧即可选集，双击剧集或选中后按回车加载。按 Esc 或关闭窗口会尝试加载本地弹幕，文件名候选保留在侧边栏。
 - 手动搜索会同时查询已启用的源，显示还在等待的源和已完成的数量。先返回的结果可以直接选集，后续结果按优先级插入。
 - 选集和下载使用该结果所属的服务器。弹幕列表用 `DDP` 标记官方源，自定义源显示设置中的名称。不同服务器分开缓存，只有官方源会收到官方凭据。
-- 默认允许弹弹play、`127.0.0.1` 和 `localhost`。如需访问其他主机，退出 IINA，在 `~/Library/Application Support/com.colliderli.iina/plugins/` 下找到本插件的 `Info.json`，将主机名或 IP（如 `danmu.example.com`，不含协议、端口和路径）添加到 `allowedDomains` 数组，再启动 IINA。更新插件后可能需要重新添加。远程连接建议使用 HTTPS。
+- 默认允许弹弹play、`127.0.0.1`、`localhost` 和 `::1`。如需访问其他主机，退出 IINA，在 `~/Library/Application Support/com.colliderli.iina/plugins/` 下找到本插件的 `Info.json`，将主机名或 IP（如 `danmu.example.com`，不含协议、端口和路径）添加到 `allowedDomains` 数组，再启动 IINA。IPv6 地址在 URL 中要加方括号（如 `http://[::1]:9321`），在白名单中直接写 `::1`。更新插件后可能需要重新添加。远程连接建议使用 HTTPS。
 
 #### 弹幕风格
 
@@ -95,14 +95,14 @@ IINA で動画を見ながらコメントを流せるプラグインです。Nic
 
 #### オンラインコメントの取得先と優先順位
 
-**IINA → 設定 → プラグイン → Danmaku Cosmos** で「取得先を追加」をクリックし、名前と DanDanPlay v2 互換の URL を入力します。複数のサーバーを追加できます。[danmu_api](https://github.com/huangxd-/danmu_api) の例は `http://127.0.0.1:9321/mytoken` です。トークンが不要なら `/mytoken` を省きます。末尾の `/api/v2` は省略できます。トークンを含む URL はローカルのプラグイン設定に保存されるため、共有しないでください。
+**IINA → 設定 → プラグイン** で **Danmaku Cosmos** の右側にある ⓘ を押し、「取得先を追加」をクリックし、名前と DanDanPlay v2 互換の URL を入力します。複数のサーバーを追加できます。[danmu_api](https://github.com/huangxd-/danmu_api) の例は `http://127.0.0.1:9321/mytoken` です。トークンが不要なら `/mytoken` を省きます。末尾の `/api/v2` は省略できます。トークンを含む URL はローカルのプラグイン設定に保存されるため、共有しないでください。IINA の終了前に「完了」を押して保存してください。
 
-- 初期状態では DanDanPlay 公式だけが有効です。使用する取得先にチェックを入れ、↑ と ↓ で優先順位を変更します。チェックを外しても URL は残ります。すべて外すと通信を停止します。変更は次回の検索または照合から有効です。
-- 公式はハッシュ照合を使用します。登録済みを含め、カスタムの取得先は既定でファイル名のみを使います。対応するサーバーで「ハッシュ照合を有効にする」にチェックを入れると、サーバーが一致と判定したエピソードを自動で読み込みます。
-- 自動読み込みでは優先順に取得先を確認します。有効なキャッシュや読み込める完全一致がなく、ファイル名の候補がある場合にだけ選択画面が開きます。候補が 1 件でも確認が必要です。手動の照合や検索にはサイドバーを使います。
+- 初期状態では DanDanPlay 公式だけが有効です。使用する取得先にチェックを入れ、↑ と ↓ で優先順位を変更します。チェックを外しても URL は残ります。すべて外すと通信を停止し、サイドバーの照合、手動検索、自動読み込みの項目が非表示になります。変更は次回の検索または照合から有効です。
+- 公式はハッシュ照合を使用します。登録済みを含め、カスタムの取得先は既定でファイル名のみを使います。対応するサーバーで「ハッシュ照合を有効にする」にチェックを入れると、サーバーが一致と判定したエピソードを自動で読み込みます。**danmu_api ではオフのままにしてください**。ファイル名だけで判定し、`fileHash` を照合しないため、確認なしで読み込む場合があります。
+- 自動読み込みでは優先順に取得先を確認します。各リクエストの待ち時間は最長 15 秒です。有効なキャッシュや読み込める完全一致がなく、ファイル名の候補がある場合にだけ選択画面が開きます。候補が 1 件でも確認が必要です。手動の照合や検索にはサイドバーを使います。
 - ファイル名または作品名を入力して Return または「再照合」を押すと、有効な取得先でファイル名の照合と作品検索を同時に行います。作品を展開してエピソードを選び、Return またはダブルクリックで読み込めます。Esc またはウインドウを閉じるとローカルコメントを探し、ファイル名の候補はサイドバーに残ります。
 - 手動検索では有効な取得先を並行して検索し、取得先名付きの結果を優先順に表示します。エピソードとコメントは選んだ結果のサーバーから取得します。キャッシュは取得先ごとに分かれ、公式の認証情報は公式サーバーにのみ送信されます。
-- 既定では DanDanPlay、`127.0.0.1`、`localhost` に接続できます。他のサーバーを使う場合は IINA を終了し、`~/Library/Application Support/com.colliderli.iina/plugins/` 内の本プラグインの `Info.json` を開きます。`allowedDomains` 配列にホスト名または IP のみ（例 `danmu.example.com`）を追加し、IINA を起動します。更新後は再設定が必要な場合があります。リモート接続には HTTPS を推奨します。
+- 既定では DanDanPlay、`127.0.0.1`、`localhost`、`::1` に接続できます。他のサーバーを使う場合は IINA を終了し、`~/Library/Application Support/com.colliderli.iina/plugins/` 内の本プラグインの `Info.json` を開きます。`allowedDomains` 配列にホスト名または IP のみ（例 `danmu.example.com`）を追加し、IINA を起動します。IPv6 は URL では `http://[::1]:9321` のように角括弧で囲み、許可リストには `::1` と記入します。更新後は再設定が必要な場合があります。リモート接続には HTTPS を推奨します。
 
 #### コメントスタイル
 
@@ -157,14 +157,14 @@ An IINA plugin for overlaying danmaku (bullet comments) on videos. Supports loca
 
 #### Online sources and priority
 
-In **IINA → Settings → Plugins → Danmaku Cosmos**, click **Add server** and enter a name and a DanDanPlay v2 URL. You can add multiple servers. For [danmu_api](https://github.com/huangxd-/danmu_api), try `http://127.0.0.1:9321/mytoken`. Omit `/mytoken` if the service requires no token. A trailing `/api/v2` is optional. The URL, including any token, is stored in local plugin preferences. Keep it private.
+In **IINA → Settings → Plugins**, click ⓘ next to **Danmaku Cosmos**, then click **Add server** and enter a name and a DanDanPlay v2 URL. You can add multiple servers. For [danmu_api](https://github.com/huangxd-/danmu_api), try `http://127.0.0.1:9321/mytoken`. Omit `/mytoken` if the service requires no token. A trailing `/api/v2` is optional. The URL, including any token, is stored in local plugin preferences. Keep it private. Click **Done** to save before quitting IINA.
 
-- Only DanDanPlay is enabled by default. Check the sources you want and use ↑ and ↓ to change their priority. Unchecking a source keeps its address. Uncheck all sources to stop network requests. Changes apply to the next search or match.
-- The official source uses hash matching. Custom sources, including previously saved ones, default to filename matching. Check **Enable hash matching** only for compatible servers. The plugin will automatically load episodes the server reports as a match.
-- Automatic loading checks sources in priority order. If no fresh cache or playable exact match is available, a single window shows all filename candidates for confirmation, even if there is just one. Manual matching and search stay in the sidebar.
+- Only DanDanPlay is enabled by default. Check the sources you want and use ↑ and ↓ to change their priority. Unchecking a source keeps its address. Uncheck all sources to stop network requests and hide the matching, search and auto-load controls in the sidebar. Changes apply to the next search or match.
+- The official source uses hash matching. Custom sources, including previously saved ones, default to filename matching. Check **Enable hash matching** only for compatible servers. The plugin will automatically load episodes the server reports as a match. **Leave this off for danmu_api.** It matches by filename and ignores `fileHash`, so enabling this option can skip episode confirmation.
+- Automatic loading checks sources in priority order. Each network request has a 15-second wait limit. If no fresh cache or playable exact match is available, a single window shows all filename candidates for confirmation, even if there is just one. Manual matching and search stay in the sidebar.
 - Enter a filename or series title and press Return or **Match again**. The plugin sends the text to each enabled source for both filename matching and title search. Expand a series to see its episodes. Double-click an episode or select it and press Return to load it. Press Escape or close the window to try local comments and keep filename candidates in the sidebar.
 - Manual search queries all enabled sources in parallel. Results show the source name and follow priority order. Episode lists and downloads stay on the selected server. Each server has a separate cache. Only the official source receives DanDanPlay app credentials.
-- IINA allows DanDanPlay, `127.0.0.1` and `localhost` by default. For another host, quit IINA and find this plugin’s `Info.json` under `~/Library/Application Support/com.colliderli.iina/plugins/`. Add just the hostname or IP (e.g. `danmu.example.com`) to the `allowedDomains` array and restart IINA. You may need to repeat this after updating the plugin. Use HTTPS for remote servers.
+- IINA allows DanDanPlay, `127.0.0.1`, `localhost` and `::1` by default. For another host, quit IINA and find this plugin’s `Info.json` under `~/Library/Application Support/com.colliderli.iina/plugins/`. Add just the hostname or IP (e.g. `danmu.example.com`) to the `allowedDomains` array and restart IINA. For IPv6, use brackets in the URL (e.g. `http://[::1]:9321`) and omit them in the list (e.g. `::1`). You may need to repeat this after updating the plugin. Use HTTPS for remote servers.
 
 #### Danmaku Style
 

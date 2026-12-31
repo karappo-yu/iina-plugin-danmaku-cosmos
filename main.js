@@ -152,7 +152,8 @@ let videoSeekInProgress = false;
 let previewPausedSeek = false;
 let ddpBangumiGeneration = 0;
 let ddpSourceGeneration = 0;
-let activeDdpSources = readDdpSources();
+let savedDdpSources = JSON.stringify(preferences.get('dandanplaySources') ?? null);
+let activeDdpSources = ddpSources.enabled(preferences.get('dandanplaySources'), t('ddp_custom'));
 let lastDdpSearchId;
 var timePosListenerID = null;
 var windowScaleListenerID = null;
@@ -932,10 +933,6 @@ function ddpResetState(notify = true) {
 
 // Only a generation-scoped ID and a display name cross the sidebar bridge.
 // A late click must never resolve to another server after a reorder.
-function readDdpSources() {
-  return ddpSources.enabled(preferences, t('ddp_custom'));
-}
-
 function ddpSourceId(source) {
   return ddpSourceGeneration + '-' + activeDdpSources.indexOf(source);
 }
@@ -952,7 +949,14 @@ function sourceInfo(source) {
 // IINA shares preferences between the settings page and all open players.
 // Recheck at operation boundaries, including after file hashing and HTTP.
 function syncDdpSources(notify = true) {
-  const sources = readDdpSources();
+  // The settings WebView writes to IINA's shared preference dictionary.
+  const saved = preferences.get('dandanplaySources');
+  const snapshot = JSON.stringify(saved ?? null);
+  if (snapshot !== savedDdpSources) {
+    savedDdpSources = snapshot;
+    syncPreferencesSoon();
+  }
+  const sources = ddpSources.enabled(saved, t('ddp_custom'));
   if (JSON.stringify(sources) === JSON.stringify(activeDdpSources)) return false;
   const status = pluginState.dandanplayState.status;
   const interruptedAutoLoad = matchPicker.isActive() || (ddpRequestOrigin === DDP_LOAD_ORIGIN.AUTO &&
@@ -981,24 +985,18 @@ function syncDdpSources(notify = true) {
   return true;
 }
 
-// Bound each wait when a slow server could block other enabled sources.
 // IINA does not expose cancellation, so a late native reply is ignored.
 async function ddpResponse(source, request) {
   let timer;
   let res;
   try {
-    if (activeDdpSources.length > 1) {
-      const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(t('ddp_timeout'))), 15000);
-      });
-      res = await Promise.race([request, timeout]);
-    } else {
-      res = await request;
-    }
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(t('ddp_timeout'))), 15000);
+    });
+    res = await Promise.race([request, timeout]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
-  if (res && res.statusCode === 403) throw new Error(t('ddp_auth_error'));
   const data = ddpParseBody(res);
   if (ddpResponseFailed(res, data)) throw new Error(ddpClient.httpError(source.baseUrl, res, data));
   return data;

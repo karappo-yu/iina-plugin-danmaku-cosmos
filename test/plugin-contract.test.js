@@ -68,16 +68,14 @@ test('the native DanDanPlay client sends credentials to a permitted host', async
 test('IINA plugin preferences own the source controls and only add loopback hosts', () => {
   const {preferencesPage, preferenceDefaults, allowedDomains} = require('../Info.json');
   const html = read(preferencesPage);
-  assert.equal(preferenceDefaults.dandanplaySource, 'official');
-  assert.equal(preferenceDefaults.dandanplayCustomBaseUrl, '');
-  const defaults = new Map(Object.entries(preferenceDefaults));
-  assert.deepEqual(sources.enabled(defaults, 'Custom'), [{baseUrl: null, name: 'DanDanPlay', useHash: true}]);
+  assert.deepEqual(sources.enabled(preferenceDefaults.dandanplaySources, 'Custom'),
+    [{baseUrl: null, name: 'DanDanPlay', useHash: true}]);
   assert.match(html, /src="ddp-sources.js"/);
   assert.match(html, /dandanplaySources/);
   assert.match(html, /type = 'checkbox'/);
   assert.doesNotMatch(html, /type="radio"/);
   assert.doesNotMatch(read('sidebar/index.html') + read('sidebar/index.js'), /dandanplaySource|dandanplayCustomBaseUrl/);
-  assert.deepEqual(new Set(allowedDomains), new Set(['api.dandanplay.net', '*.dandanplay.net', '127.0.0.1', 'localhost']));
+  assert.deepEqual(new Set(allowedDomains), new Set(['api.dandanplay.net', '*.dandanplay.net', '127.0.0.1', 'localhost', '::1']));
 });
 
 test('all v2 routes preserve the custom path and omit official credentials until switched back', async () => {
@@ -126,22 +124,17 @@ test('invalid custom URLs do not contact any host or read an official cache', as
   assert.equal(calls, 0);
 });
 
-test('source rows migrate the preview selection, preserve disabled entries and deduplicate active URLs', () => {
-  const url = 'http://localhost:9321/token';
-  assert.deepEqual(sources.rows({}, 'custom', url), [
-    {official: true, enabled: false}, {enabled: true, name: '', url, useHash: false}
+test('equivalent ports and repeated API suffixes share a source while token case stays distinct', () => {
+  const urls = ['http://LOCALHOST:00080/Ab/API/V2/api/v2/', 'http://localhost/Ab',
+    'https://localhost:443/Ab', 'https://localhost/Ab/Api/v2', 'https://localhost/ab',
+    'http://[::1]:09321/Ab/api/v2', 'http://[::1]:9321/Ab'];
+  const saved = urls.map((url, index) => ({enabled: true, name: String(index), url}));
+  const active = sources.enabled(saved, 'Custom');
+  assert.deepEqual(active.map(s => [s.name, s.baseUrl]), [
+    ['0', 'http://localhost/Ab'], ['2', 'https://localhost/Ab'],
+    ['4', 'https://localhost/ab'], ['5', 'http://[::1]:9321/Ab']
   ]);
-  assert.deepEqual(sources.rows({}, 'official', url), [
-    {official: true, enabled: true}, {enabled: false, name: '', url, useHash: false}
-  ]);
-  const saved = [{enabled: false, name: 'Skip', url}, {enabled: true, name: 'First', url: url + '/api/v2/'},
-    {enabled: true, name: 'Duplicate', url}, {official: true, enabled: true}];
-  const prefs = new Map([['dandanplaySources', saved]]);
-  assert.deepEqual(sources.enabled(prefs, 'Custom'), [
-    {baseUrl: url, name: 'First', useHash: false}, {baseUrl: null, name: 'DanDanPlay', useHash: true}
-  ]);
-  prefs.set('dandanplaySources', []);
-  assert.deepEqual(sources.enabled(prefs, 'Custom'), []);
+  assert.deepEqual(sources.enabled([], 'Custom'), []);
 });
 
 test('server cache and episode identities distinguish token paths that share a legacy path hash', () => {

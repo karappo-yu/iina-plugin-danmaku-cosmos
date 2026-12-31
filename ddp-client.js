@@ -119,10 +119,13 @@ function createDdpClient(deps) {
     // URL in the exception. Keep custom server errors out of logs and WebViews.
     try {
       const response = method === 'GET' ? http.get(url, options) : http.post(url, options);
-      if (baseUrl === null) return response;
       if (!response) return Promise.reject(new Error(t('ddp_source_unavailable')));
       return response.catch(function (error) {
-        if (error && error.statusCode >= 400) throw new Error(httpError(baseUrl, error));
+        // IINA rejects HTTP failures with the same response dictionary as success.
+        if (error && typeof error.statusCode === 'number') {
+          throw new Error(httpError(baseUrl, error, baseUrl === null ? ddpParseBody(error) : null));
+        }
+        if (baseUrl === null && error instanceof Error) throw error;
         throw new Error(t('ddp_source_unavailable'));
       });
     } catch (error) {
@@ -190,6 +193,9 @@ function createDdpClient(deps) {
   }
 
   function httpError(baseUrl, res, data) {
+    if (res && (res.statusCode === 401 || res.statusCode === 403)) {
+      return t('ddp_auth_error') + ' (' + res.statusCode + ')';
+    }
     let base = baseUrl === null && data && typeof data.errorMessage === 'string' && data.errorMessage
       ? data.errorMessage : t('ddp_api_error');
     if (res && typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300)) {

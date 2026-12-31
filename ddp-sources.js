@@ -1,13 +1,7 @@
 // Shared by the IINA preferences WebView and the JavaScriptCore player.
 const DdpSources = (() => {
-  // The initial single-server preview used two separate preferences. Keep the
-  // saved selection, including an inactive URL, until the first list edit.
-  function rows(saved, legacyType, legacyUrl) {
-    if (!Array.isArray(saved)) {
-      const custom = legacyType === 'custom';
-      saved = [{official: true, enabled: !custom}];
-      if (custom || legacyUrl) saved.push({enabled: custom, url: legacyUrl});
-    }
+  function rows(saved) {
+    if (!Array.isArray(saved)) return [{official: true, enabled: true}];
     let hasOfficial = false;
     const result = [];
     for (const row of saved) {
@@ -43,19 +37,19 @@ const DdpSources = (() => {
     if (host.startsWith('[')) {
       if (!isIPv6(host)) return '';
     } else if (host.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))) return '';
-    const path = (parts[4] || '').replace(/\/+$/, '').replace(/\/api\/v2$/, '');
+    const protocol = parts[1].toLowerCase();
+    const port = Number(parts[3]);
+    const defaultPort = protocol === 'https' ? 443 : 80;
+    const path = (parts[4] || '').replace(/\/+$/, '').replace(/(?:\/api\/v2)+$/i, '');
     if (/%(?![0-9a-f]{2})|[\x00-\x1f\x7f]/i.test(path) || /(^|\/)(?:\.|%2e){1,2}(\/|$)/i.test(path)) return '';
-    return parts[1].toLowerCase() + '://' + host + (parts[3] ? ':' + parts[3] : '') + path;
+    return protocol + '://' + host + (port && port !== defaultPort ? ':' + port : '') + path;
   }
 
-  function enabled(preferences, customLabel) {
-    const saved = preferences.get('dandanplaySources');
-    const list = Array.isArray(saved) ? rows(saved) :
-      rows(saved, preferences.get('dandanplaySource'), preferences.get('dandanplayCustomBaseUrl'));
+  function enabled(saved, customLabel) {
     const sources = [];
     const seen = new Set();
     let number = 0;
-    for (const row of list) {
+    for (const row of rows(saved)) {
       if (!row.official) number++;
       if (!row.enabled) continue;
       const baseUrl = row.official ? null : normalizeUrl(row.url);

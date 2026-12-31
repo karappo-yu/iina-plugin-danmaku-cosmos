@@ -165,7 +165,8 @@ listen('picker-episodes', data => {
 listen('picker-state', data => {
   applyTheme(data);
   const fresh = !state || data.id !== state.id;
-  state = data;
+  // A single-line text input strips CR/LF, including inside a filename.
+  state = {...data, fileName: data.fileName.replace(/[\r\n]/g, '').trim()};
   text = labels[state.lang] || labels.en;
   if (fresh) {
     document.documentElement.lang = state.lang;

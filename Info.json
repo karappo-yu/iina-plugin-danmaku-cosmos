@@ -21,7 +21,8 @@
     "api.dandanplay.net",
     "*.dandanplay.net",
     "127.0.0.1",
-    "localhost"
+    "localhost",
+    "::1"
   ],
   "preferenceDefaults": {
     "danmakuEnabled": true,
@@ -40,8 +41,6 @@
     "danmakuFontWeight": "500",
     "stylePreset": "nico",
     "dandanplaySources": {},
-    "dandanplaySource": "official",
-    "dandanplayCustomBaseUrl": "",
     "dandanplayAppId": "",
     "dandanplayAppSecret": "",
     "dandanplayAutoNetwork": false,

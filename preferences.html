@@ -35,27 +35,27 @@
           priority: 'Matching tries checked sources from top to bottom. Search includes all checked sources.',
           official: 'DanDanPlay (official)', custom: 'Custom', enable: 'Enable', up: 'Move up', down: 'Move down',
           remove: 'Remove', url: 'Server URL', invalid: 'Enter a valid HTTP or HTTPS URL.',
-          hash: 'Enable hash matching (requires server support)',
-          example: 'Enter a DanDanPlay v2 URL with its token path if needed. /api/v2 is optional. Changes apply to the next search or match.',
-          access: '127.0.0.1 and localhost are allowed. For other servers, add the hostname to allowedDomains in Info.json and restart IINA.'
+          hash: 'Enable hash matching (requires server support). Leave off for danmu_api. It ignores fileHash and may skip episode confirmation.',
+          example: 'Enter a DanDanPlay v2 URL with a token path if needed. /api/v2 is optional. Click Done to save before quitting IINA.',
+          access: '127.0.0.1, localhost and ::1 are allowed. Add other hosts to allowedDomains in Info.json and restart IINA. Omit brackets around IPv6 addresses in this list.'
         },
         zh: {
           heading: '网络弹幕源', add: '添加自定义源',
           priority: '按从上到下的顺序匹配，手动搜索会查询所有已勾选的源。',
           official: '弹弹play 官方', custom: '自定义源', enable: '启用', up: '上移', down: '下移',
           remove: '删除', url: '服务器地址', invalid: '请填写有效的 HTTP 或 HTTPS 地址。',
-          hash: '启用 Hash 匹配（需服务端支持）',
-          example: '填写兼容弹弹play v2 的地址，可包含 Token 路径，末尾的 /api/v2 可省略。下次搜索或匹配时生效。',
-          access: '已允许访问 127.0.0.1 和 localhost。其他主机名需添加到 Info.json 的 allowedDomains 中，然后重启 IINA。'
+          hash: '启用 Hash 匹配（需服务端支持）。danmu_api 不校验 fileHash，勾选后可能跳过选集确认。',
+          example: '填写兼容弹弹play v2 的地址，可含 Token 路径，末尾的 /api/v2 可省略。退出 IINA 前请点「完成」保存。',
+          access: '已允许 127.0.0.1、localhost 和 ::1。其他主机请加入 Info.json 的 allowedDomains 后重启 IINA。列表中的 IPv6 地址不加方括号。'
         },
         ja: {
           heading: 'オンラインコメントの取得先', add: '取得先を追加',
           priority: 'チェックした取得先を上から順に照合します。手動検索ではチェックしたすべての取得先を検索します。',
           official: 'DanDanPlay 公式', custom: 'カスタム', enable: '有効にする', up: '上へ', down: '下へ',
           remove: '削除', url: 'サーバーの URL', invalid: '有効な HTTP または HTTPS の URL を入力してください。',
-          hash: 'ハッシュ照合を有効にする（対応サーバーのみ）',
-          example: 'DanDanPlay v2 互換の URL に必要なトークンを含めてください。末尾の /api/v2 は省略できます。次の検索または照合から有効です。',
-          access: '127.0.0.1 と localhost は許可されています。ほかのホスト名は Info.json の allowedDomains に追加し、IINA を再起動してください。'
+          hash: 'ハッシュ照合を有効にする（対応サーバーのみ）。danmu_api は fileHash を照合しないため、有効にすると確認なしで読み込む場合があります。',
+          example: 'DanDanPlay v2 互換の URL に必要なトークンを含めてください。末尾の /api/v2 は省略できます。IINA の終了前に「完了」で保存してください。',
+          access: '127.0.0.1、localhost、::1 は許可済みです。他のホストは Info.json の allowedDomains に追加し、IINA を再起動してください。このリストでは IPv6 アドレスの角括弧を外します。'
         }
       };
       const lang = navigator.language.split('-')[0];
@@ -70,16 +70,9 @@
       const prefs = window.iina.preferences;
       const key = 'dandanplaySources';
       let rows;
-      let migrating = false;
       function save() {
         // Send an array so IINA serializes names and token paths as JSON.
         prefs.set(key, rows);
-        if (migrating) {
-          // Do not leave a second copy of a deleted token in the preview keys.
-          prefs.set('dandanplayCustomBaseUrl', '');
-          prefs.set('dandanplaySource', 'official');
-          migrating = false;
-        }
       }
       function render(focusIndex) {
         list.textContent = '';
@@ -167,15 +160,10 @@
         render(rows.length - 1);
         list.lastElementChild.querySelector('input[type=url]').focus();
       };
-      function init(saved, type, url) {
-        migrating = !!url || type === 'custom';
-        rows = DdpSources.rows(saved, type, url);
+      prefs.get(key, saved => {
+        rows = DdpSources.rows(saved);
         render();
         add.disabled = false;
-      }
-      prefs.get(key, saved => {
-        if (Array.isArray(saved)) return init(saved);
-        prefs.get('dandanplaySource', type => prefs.get('dandanplayCustomBaseUrl', url => init(saved, type, url)));
       });
     })();
   </script>
